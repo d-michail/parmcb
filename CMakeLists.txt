@@ -164,6 +164,7 @@ set(
     "test_mcb_horton.cpp"
     "test_mcb_iso_bs.cpp"
     "test_mcb_directed_iso_bs.cpp"
+    "test_iso_detection.cpp"
     "test_certificate.cpp"
     "test_approx_weighted.cpp"
     "test_weighted_signed_search.cpp"

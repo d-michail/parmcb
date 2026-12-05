@@ -190,141 +190,167 @@ namespace parmcb {
                 build_trees(g, weight_map, all_vertices, trees);
 
                 /*
-                 * Build all of Horton's candidate cycles
+                 * The candidate cycles of all the trees, numbered in the order of the trees and then of the edges
+                 * of the graph. The edges of a tree are in increasing order of the edge number, which allows a binary
+                 * search for the candidate cycle of a tree and an edge.
                  */
-                std::vector<CandidateCycle<Graph, WeightMap>> allcycles;
-                for (const auto &tree : trees) {
-                    std::vector<CandidateCycle<Graph, WeightMap>> tree_cycles = (*tree).create_candidate_cycles();
-                    allcycles.insert(allcycles.end(), tree_cycles.begin(), tree_cycles.end());
+                std::vector<Edge> edges;
+                std::map<Edge, std::size_t> edge_number;
+                {
+                    typename boost::graph_traits<Graph>::edge_iterator ei, eiend;
+                    for (boost::tie(ei, eiend) = boost::edges(g); ei != eiend; ++ei) {
+                        edge_number.emplace(*ei, edges.size());
+                        edges.push_back(*ei);
+                    }
                 }
+                std::vector<std::vector<std::size_t>> tree_candidates(trees.size());
+                auto generate = [&](std::size_t t) {
+                    parmcb::SPTree<Graph, WeightMap> &tree = *trees[t];
+                    std::vector<std::size_t> &result = tree_candidates[t];
+                    for (std::size_t ei = 0; ei < edges.size(); ei++) {
+                        const Edge &e = edges[ei];
+                        auto *v = tree.node(boost::source(e, g)).get();
+                        auto *u = tree.node(boost::target(e, g)).get();
+                        if (v == nullptr || u == nullptr) {
+                            continue;
+                        }
+                        if ((v->has_pred() && v->pred() == e) || (u->has_pred() && u->pred() == e)) {
+                            continue; // tree edge
+                        }
+                        if (tree.first(boost::source(e, g)) == tree.first(boost::target(e, g))) {
+                            continue; // shortest paths start with the same vertex
+                        }
+                        result.push_back(ei);
+                    }
+                };
+                generate_all(trees.size(), generate);
+
+                std::vector<std::size_t> candidate_tree;
+                std::vector<std::size_t> candidate_edge;
+                std::vector<std::size_t> tree_begin(trees.size() + 1, 0);
+                for (std::size_t t = 0; t < trees.size(); t++) {
+                    tree_begin[t] = candidate_tree.size();
+                    for (std::size_t ei : tree_candidates[t]) {
+                        candidate_tree.push_back(t);
+                        candidate_edge.push_back(ei);
+                    }
+                    std::vector<std::size_t>().swap(tree_candidates[t]);
+                }
+                tree_begin[trees.size()] = candidate_tree.size();
+                const std::size_t count = candidate_tree.size();
 
                 /*
-                 * Create graph with candidate cycles
+                 * Link the representations of a cycle, as the components of a union-find structure. A cycle is
+                 * isometric if all of the representations in its component are good.
                  */
-                typedef boost::property<boost::tree_t, std::size_t> TreeVertexProperty;
-                typedef boost::property<boost::edge_t, Edge, TreeVertexProperty> EdgeVertexProperty;
-                typedef boost::property<boost::bad_t, bool, EdgeVertexProperty> BadVertexProperty;
-                typedef boost::adjacency_list<boost::vecS, boost::vecS, boost::undirectedS, BadVertexProperty> graph_t;
-                typedef typename boost::graph_traits<graph_t>::vertex_descriptor vertex_descriptor;
-                typedef typename boost::graph_traits<graph_t>::vertex_iterator vertex_iterator;
-
-                graph_t cycles_g;
-                typename boost::property_map<graph_t, boost::tree_t>::type tree_map = boost::get(boost::tree_t(),
-                        cycles_g);
-                typename boost::property_map<graph_t, boost::edge_t>::type edge_map = boost::get(boost::edge_t(),
-                        cycles_g);
-                typename boost::property_map<graph_t, boost::bad_t>::type bad_map = boost::get(boost::bad_t(),
-                        cycles_g);
-
-                std::map<std::pair<std::size_t, Edge>, vertex_descriptor> cycle_to_vertex;
-                for (const auto &cc : allcycles) {
-                    // first check that this is indeed a circuit
-                    parmcb::SPTree<Graph, WeightMap> &tree_x = *(trees[cc.tree()]);
-                    auto u = boost::source(cc.edge(), g);
-                    auto v = boost::target(cc.edge(), g);
-                    auto first_x_u = tree_x.first(u);
-                    auto first_x_v = tree_x.first(v);
-
-                    if (first_x_u == first_x_v) {
-                        continue;
-                    }
-
-                    // we are a circuit, add graph node
-                    vertex_descriptor newv = boost::add_vertex(cycles_g);
-                    cycle_to_vertex[std::make_pair(cc.tree(), cc.edge())] = newv;
-                    boost::put(tree_map, newv, cc.tree());
-                    boost::put(edge_map, newv, cc.edge());
-                    boost::put(bad_map, newv, false);
+                std::vector<std::size_t> parent(count);
+                for (std::size_t i = 0; i < count; i++) {
+                    parent[i] = i;
                 }
-
-                vertex_iterator alli, alliend;
-                for (boost::tie(alli, alliend) = boost::vertices(cycles_g); alli != alliend; ++alli) {
-
-                    // check that we are a circuit
-                    auto tree = boost::get(tree_map, *alli);
-                    auto e = boost::get(edge_map, *alli);
-
-                    parmcb::SPTree<Graph, WeightMap> &tree_x = *(trees[tree]);
-                    auto x = tree_x.source();
-                    auto u = boost::source(e, g);
-                    auto v = boost::target(e, g);
-
-                    auto first_x_u = tree_x.first(u);
-                    auto first_x_v = tree_x.first(v);
-
-                    if (first_x_u == first_x_v) {
-                        continue;
+                auto find = [&parent](std::size_t x) {
+                    while (parent[x] != x) {
+                        parent[x] = parent[parent[x]];
+                        x = parent[x];
                     }
+                    return x;
+                };
+                auto candidate_of = [&](std::size_t tree, std::size_t edge) -> std::size_t {
+                    auto first = candidate_edge.begin() + tree_begin[tree];
+                    auto last = candidate_edge.begin() + tree_begin[tree + 1];
+                    auto it = std::lower_bound(first, last, edge);
+                    if (it == last || *it != edge) {
+                        return count; // not a candidate cycle
+                    }
+                    return static_cast<std::size_t>(it - candidate_edge.begin());
+                };
 
-                    // we are a circuit
+                std::vector<char> bad(count, 0);
+                for (std::size_t i = 0; i < count; i++) {
+                    const std::size_t t = candidate_tree[i];
+                    const Edge &e = edges[candidate_edge[i]];
+                    parmcb::SPTree<Graph, WeightMap> &tree_x = *trees[t];
+                    const auto x = tree_x.source();
+                    const auto u = boost::source(e, g);
+                    const auto v = boost::target(e, g);
+
+                    std::size_t partner = count;
                     if (x == u) {
-                        boost::add_edge(*alli, cycle_to_vertex[std::make_pair(trees_index_map[index_map[v]], e)],
-                                cycles_g);
+                        partner = candidate_of(trees_index_map[index_map[v]], candidate_edge[i]);
                     } else {
-                        auto xprime = tree_x.first(u);
-                        parmcb::SPTree<Graph, WeightMap> &tree_xprime = *(trees[trees_index_map[index_map[xprime]]]);
-                        auto first_xprime_v = tree_xprime.first(v);
-
-                        if (x == first_xprime_v) {
-                            boost::add_edge(*alli,
-                                    cycle_to_vertex[std::make_pair(trees_index_map[index_map[xprime]], e)], cycles_g);
+                        const auto xprime = tree_x.first(u);
+                        const std::size_t t_xprime = trees_index_map[index_map[xprime]];
+                        if (x == trees[t_xprime]->first(v)) {
+                            partner = candidate_of(t_xprime, candidate_edge[i]);
                         } else {
-                            parmcb::SPTree<Graph, WeightMap> &tree_v = *(trees[trees_index_map[index_map[v]]]);
-                            auto first_v_xprime = tree_v.first(xprime);
-                            if (u == first_v_xprime) {
-                                boost::add_edge(*alli,
-                                        cycle_to_vertex[std::make_pair(trees_index_map[index_map[v]],
-                                                tree_x.node(xprime)->pred())], cycles_g);
-                            } else {
-                                boost::put(bad_map, *alli, true);
+                            const std::size_t t_v = trees_index_map[index_map[v]];
+                            if (u == trees[t_v]->first(xprime)) {
+                                partner = candidate_of(t_v, edge_number.at(tree_x.node(xprime)->pred()));
                             }
                         }
                     }
-                }
-
-                /*
-                 * Find components
-                 */
-                std::vector<std::size_t> components(boost::num_vertices(cycles_g));
-                boost::function_property_map<parmcb::detail::VertexIndexFunctor<graph_t, std::size_t>,
-                        vertex_descriptor, std::size_t&> components_map(
-                        parmcb::detail::VertexIndexFunctor<graph_t, std::size_t>(components,
-                                boost::get(boost::vertex_index, cycles_g)));
-                std::size_t num_components = boost::connected_components(cycles_g, components_map);
-
-                std::vector<bool> is_bad_component(num_components, false);
-                for (boost::tie(alli, alliend) = boost::vertices(cycles_g); alli != alliend; ++alli) {
-                    auto v = *alli;
-                    std::size_t component = boost::get(components_map, v);
-                    is_bad_component[component] = is_bad_component[component] || boost::get(bad_map, v);
-                }
-
-                std::vector<bool> is_in_output(num_components, false);
-                for (boost::tie(alli, alliend) = boost::vertices(cycles_g); alli != alliend; ++alli) {
-                    auto v = *alli;
-                    std::size_t component = boost::get(components_map, v);
-                    if (!is_bad_component[component] && !is_in_output[component]) {
-                        auto tree = boost::get(tree_map, v);
-                        auto e = boost::get(edge_map, v);
-                        parmcb::SPTree<Graph, WeightMap> &tree_v = *(trees[tree]);
-
-                        std::shared_ptr<SPNode<Graph, WeightMap>> spnode_v = tree_v.node(boost::source(e, g));
-                        if (spnode_v == nullptr) {
-                            continue;
+                    if (partner == count) {
+                        bad[i] = 1;
+                    } else {
+                        const std::size_t a = find(i), b = find(partner);
+                        if (a != b) {
+                            parent[a] = b;
                         }
-                        std::shared_ptr<SPNode<Graph, WeightMap>> spnode_u = tree_v.node(boost::target(e, g));
-                        if (spnode_u == nullptr) {
-                            continue;
-                        }
-
-                        WeightType cycle_weight = boost::get(weight_map, e) + spnode_v->weight() + spnode_u->weight();
-                        cycles.emplace_back(tree, e, cycle_weight);
-                        is_in_output[component] = true;
                     }
+                }
+
+                std::vector<char> bad_component(count, 0);
+                for (std::size_t i = 0; i < count; i++) {
+                    if (bad[i]) {
+                        bad_component[find(i)] = 1;
+                    }
+                }
+
+                std::vector<char> in_output(count, 0);
+                for (std::size_t i = 0; i < count; i++) {
+                    const std::size_t root = find(i);
+                    if (bad_component[root] || in_output[root]) {
+                        continue;
+                    }
+                    const std::size_t t = candidate_tree[i];
+                    const Edge &e = edges[candidate_edge[i]];
+                    const parmcb::SPTree<Graph, WeightMap> &tree_v = *trees[t];
+                    std::shared_ptr<SPNode<Graph, WeightMap>> spnode_v = tree_v.node(boost::source(e, g));
+                    std::shared_ptr<SPNode<Graph, WeightMap>> spnode_u = tree_v.node(boost::target(e, g));
+                    if (spnode_v == nullptr || spnode_u == nullptr) {
+                        continue;
+                    }
+                    WeightType cycle_weight = boost::get(weight_map, e) + spnode_v->weight() + spnode_u->weight();
+                    cycles.emplace_back(t, e, cycle_weight);
+                    in_output[root] = true;
                 }
             }
 
         private:
+
+            /**
+             * Run a function for the trees 0..count-1, in parallel if TBB is used.
+             */
+            template<class F, bool is_tbb_enabled = ParallelUsingTBB>
+            static void generate_all(std::size_t count, const F &f, typename std::enable_if<!is_tbb_enabled>::type* = 0) {
+                for (std::size_t t = 0; t < count; t++) {
+                    f(t);
+                }
+            }
+
+            template<class F, bool is_tbb_enabled = ParallelUsingTBB>
+            static void generate_all(std::size_t count, const F &f, typename std::enable_if<is_tbb_enabled>::type* = 0) {
+#ifdef PARMCB_HAVE_TBB
+                tbb::parallel_for(tbb::blocked_range<std::size_t>(0, count), [&f](const tbb::blocked_range<std::size_t> &r) {
+                    for (std::size_t t = r.begin(); t != r.end(); ++t) {
+                        f(t);
+                    }
+                });
+#else
+                for (std::size_t t = 0; t < count; t++) {
+                    f(t);
+                }
+#endif
+            }
 
             template<bool is_tbb_enabled = ParallelUsingTBB>
             static void build_trees(const Graph &g, const WeightMap &weight_map,

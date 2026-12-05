@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -25,11 +26,13 @@
 #include <boost/mpi/timer.hpp>
 
 #include <tbb/concurrent_vector.h>
+#include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 
 #include <parmcb/config.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
+#include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
 #include <parmcb/mpi/sptrees.hpp>
 #include <parmcb/forestindex.hpp>
@@ -47,6 +50,8 @@ namespace parmcb {
                 const std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> &allVertices,
                 const ForestIndex<Graph> &forest_index,
                 const std::set<typename boost::graph_traits<Graph>::edge_descriptor> &signed_edges,
+                const WeightedSignedGraph<Graph, WeightMap> &search_graph,
+                tbb::enumerable_thread_specific<typename WeightedSignedGraph<Graph, WeightMap>::Workspace> &workspaces,
                 boost::mpi::communicator &world) {
 
             typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
@@ -77,8 +82,10 @@ namespace parmcb {
                     auto se = *signed_edges.begin();
                     auto se_v = boost::source(se, g);
                     auto se_u = boost::target(se, g);
-                    auto res = bidirectional_signed_dijkstra(g, weight_map, std::set<Edge> { }, signed_edges, true,
-                            se_v, true, se_u, true, std::get<2>(best), std::get<1>(best));
+                    const std::vector<std::uint8_t> no_signed_edges(search_graph.num_edges(), 0);
+                    const std::vector<std::uint8_t> hidden_flags = search_graph.make_flags(signed_edges);
+                    auto res = search_graph.find(workspaces.local(), se_v, true, se_u, true, no_signed_edges,
+                            &hidden_flags, std::get<2>(best), std::get<1>(best));
                     if (std::get<2>(res) && std::get<0>(res).find(se) == std::get<0>(res).end()) {
                         std::get<1>(res) += boost::get(weight_map, se);
                         if (!std::get<2>(best) || compare(std::get<1>(res), std::get<1>(best))) {
@@ -100,12 +107,12 @@ namespace parmcb {
                         [&forest_index](const Edge &a, const Edge &b) {
                             return forest_index(a) < forest_index(b);
                         });
-                std::map<Edge, std::set<Edge>> hidden_edges_per_edge;
-                std::set<Edge> tmp_signed_edges = signed_edges;
-                for (const Edge &e : signed_edges_as_vector) {
-                    hidden_edges_per_edge.insert(std::make_pair(e, tmp_signed_edges));
-                    tmp_signed_edges.erase(e);
-                }
+                // The i-th signed edge is searched with the signed edges from the i-th on hidden, that is the edge itself
+                // and all the ones after it.
+                std::vector<std::size_t> signed_edge_numbers;
+                for (const Edge &e : signed_edges_as_vector)
+                    signed_edge_numbers.push_back(search_graph.number_of(e));
+                const std::vector<std::uint8_t> signed_flags = search_graph.make_flags(signed_edges);
 
                 std::vector<Edge> local_signed_edges_as_vector;
                 std::size_t total = signed_edges_as_vector.size();
@@ -120,14 +127,17 @@ namespace parmcb {
                         tbb::blocked_range<std::size_t>(0, local_signed_edges_as_vector.size()),
                         std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                         [&](tbb::blocked_range<std::size_t> r, auto running_min) {
+                            auto &workspace = workspaces.local();
+                            std::vector<std::uint8_t> hidden_flags;
                             for (std::size_t i = r.begin(); i < r.end(); i++) {
                                 auto se = local_signed_edges_as_vector.at(i);
                                 auto se_v = boost::source(se, g);
                                 auto se_u = boost::target(se, g);
-                                auto hidden_edges = hidden_edges_per_edge.at(se);
-                                auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges, hidden_edges,
-                                        true, se_v, true, se_u, true, std::get<2>(running_min),
-                                        std::get<1>(running_min));
+                                hidden_flags = signed_flags;
+                                for (std::size_t j = 0; j < istart + i; j++)
+                                    hidden_flags[signed_edge_numbers[j]] = 0;
+                                auto res = search_graph.find(workspace, se_v, true, se_u, true, signed_flags,
+                                        &hidden_flags, std::get<2>(running_min), std::get<1>(running_min));
                                 if (std::get<2>(res) && std::get<0>(res).find(se) == std::get<0>(res).end()) {
                                     std::get<1>(res) += boost::get(weight_map, se);
                                     if (!std::get<2>(running_min)
@@ -166,15 +176,15 @@ namespace parmcb {
                     localVertices.push_back(allVertices[i]);
                 }
 
+                const std::vector<std::uint8_t> signed_flags = search_graph.make_flags(signed_edges);
                 std::tuple<std::set<Edge>, WeightType, bool> best_local_cycle = tbb::parallel_reduce(
                         tbb::blocked_range<std::size_t>(0, localVertices.size()),
                         std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                         [&](tbb::blocked_range<std::size_t> r, auto running_min) {
+                            auto &workspace = workspaces.local();
                             for (std::size_t i = r.begin(); i < r.end(); i++) {
                                 auto v = localVertices[i];
-                                const bool use_hidden_edges = false;
-                                auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges,
-                                        std::set<Edge> { }, use_hidden_edges, v, true, v, false,
+                                auto res = search_graph.find(workspace, v, true, v, false, signed_flags, nullptr,
                                         std::get<2>(running_min), std::get<1>(running_min));
                                 if (std::get<2>(res)
                                         && (!std::get<2>(running_min)
@@ -240,6 +250,15 @@ namespace parmcb {
             }
         });
 
+        /*
+         * Shortest path search, with memory which is allocated once for every thread and used by all the searches.
+         */
+        typedef parmcb::detail::WeightedSignedGraph<Graph, WeightMap> SearchGraph;
+        SearchGraph search_graph(g, weight_map);
+        tbb::enumerable_thread_specific<typename SearchGraph::Workspace> workspaces([&search_graph]() {
+            return typename SearchGraph::Workspace(search_graph);
+        });
+
         boost::mpi::timer total_timer;
 
         /*
@@ -266,7 +285,7 @@ namespace parmcb {
             std::set<Edge> signed_edges;
             convert_edges(support[k], std::inserter(signed_edges, signed_edges.end()), forest_index);
             std::tuple<std::set<Edge>, WeightType, bool> best = parmcb::detail::find_shortest_odd_cycle_mpi(g, weight_map,
-                    vertices, forest_index, signed_edges, world);
+                    vertices, forest_index, signed_edges, search_graph, workspaces, world);
 
             if (world.rank() == 0) {
                 /*

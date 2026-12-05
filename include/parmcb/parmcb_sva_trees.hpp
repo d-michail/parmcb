@@ -37,7 +37,8 @@ namespace parmcb {
     template<class Graph, class WeightMap, class CycleOutputIterator, class CyclesBuilder, bool ParallelUsingTBB,
             class CertificateOutputIterator = parmcb::detail::NoCertificate>
     typename boost::property_traits<WeightMap>::value_type _mcb_sva_trees(const Graph &g, const WeightMap &weight_map,
-            CycleOutputIterator out, CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
+            CycleOutputIterator out, CertificateOutputIterator certificate_out = CertificateOutputIterator(),
+            CyclesBuilder cycles_builder = CyclesBuilder()) {
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
         typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
@@ -77,7 +78,6 @@ namespace parmcb {
         PARMCB_PHASE(phase_setup, PHASE_SETUP);
         std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
         std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
-        CyclesBuilder cycles_builder;
         cycles_builder(g, weight_map, trees, cycles);
 #ifdef PARMCB_LOGGING
         std::cout << "Total candidate cycles: " << cycles.size() << std::endl;

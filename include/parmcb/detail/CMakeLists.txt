@@ -8,6 +8,7 @@ install(FILES
         directed_level_dijkstra.hpp
         directed_approx.hpp
         directed_search.hpp
+        landmark_cycles.hpp
         prime.hpp
         unweighted_signed_bfs.hpp
         bfs.hpp 

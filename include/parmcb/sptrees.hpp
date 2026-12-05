@@ -24,8 +24,11 @@
 #include <parmcb/forestindex.hpp>
 #include <parmcb/spvecgf2.hpp>
 
+#include <algorithm>
 #include <memory>
+#include <set>
 #include <stack>
+#include <vector>
 #include <functional>
 #include <cstdint>
 #include <map>
@@ -207,6 +210,73 @@ namespace parmcb {
 
         const std::shared_ptr<SPNode<Graph, WeightMap>>& node(const Vertex &v) const {
             return _tree_node_map[_index_map[v]];
+        }
+
+        /**
+         * Remove all the nodes which are not on the path from the root to one of the vertices. The vertices which are
+         * not removed keep their nodes, parities and paths, hence the cycles of the edges between them are unchanged.
+         * The tree must not be prepared for the fast update of the parities before this.
+         */
+        void keep_paths_to(const std::vector<Vertex> &vertices) {
+            std::vector<std::uint8_t> keep(_tree_node_map.size(), 0);
+            keep[_index_map[_source]] = 1;
+            for (const Vertex &v : vertices) {
+                SPNode<Graph, WeightMap> *n = _tree_node_map[_index_map[v]].get();
+                while (n != nullptr && !keep[_index_map[n->vertex()]]) {
+                    keep[_index_map[n->vertex()]] = 1;
+                    if (!n->has_pred()) {
+                        break;
+                    }
+                    n = _tree_node_map[_index_map[boost::opposite(n->pred(), n->vertex(), _g)]].get();
+                }
+            }
+            // the children first, as the nodes are kept alive by their parents
+            for (std::size_t i = 0; i < _tree_node_map.size(); i++) {
+                if (_tree_node_map[i] == nullptr || !keep[i]) {
+                    continue;
+                }
+                auto &children = _tree_node_map[i]->children();
+                children.erase(std::remove_if(children.begin(), children.end(), [&](const auto &c) {
+                    return !keep[_index_map[c->vertex()]];
+                }), children.end());
+            }
+            for (std::size_t i = 0; i < _tree_node_map.size(); i++) {
+                if (!keep[i]) {
+                    _tree_node_map[i].reset();
+                }
+            }
+        }
+
+        /**
+         * The edges of the cycle of an edge e which is not in the tree, as the two paths from the endpoints of e towards
+         * the root, without the part of the paths which they share. If the paths start with different edges nothing is
+         * removed, and the result is the cycle of the candidate cycles of the tree. If they start with the same edge, the
+         * cycle goes through the last vertex which they share, and not through the root.
+         *
+         * @param source_path the edges from the source of e up to the cycle
+         * @param target_path the edges from the target of e up to the cycle
+         */
+        void cycle_paths(const Edge &e, std::vector<Edge> &source_path, std::vector<Edge> &target_path) const {
+            source_path.clear();
+            target_path.clear();
+            Vertex w = boost::source(e, _g);
+            SPNode<Graph, WeightMap> *n = node(w).get();
+            while (n->has_pred()) {
+                source_path.push_back(n->pred());
+                w = boost::opposite(n->pred(), w, _g);
+                n = node(w).get();
+            }
+            w = boost::target(e, _g);
+            n = node(w).get();
+            while (n->has_pred()) {
+                target_path.push_back(n->pred());
+                w = boost::opposite(n->pred(), w, _g);
+                n = node(w).get();
+            }
+            while (!source_path.empty() && !target_path.empty() && source_path.back() == target_path.back()) {
+                source_path.pop_back();
+                target_path.pop_back();
+            }
         }
 
         const Vertex& source() const {
@@ -417,12 +487,16 @@ namespace parmcb {
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
         typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
-        CandidateCycle(std::size_t tree, const Edge &e, WeightType weight) :
-                _tree(tree), _e(e), _weight(weight), _edge_id(NO_EDGE_ID) {
+        /**
+         * @param degenerate the paths from the endpoints of the edge to the root start with the same edge, and the
+         *        cycle is the one which goes through the last vertex which they share, with the weight of that cycle
+         */
+        CandidateCycle(std::size_t tree, const Edge &e, WeightType weight, bool degenerate = false) :
+                _tree(tree), _e(e), _weight(weight), _edge_id(NO_EDGE_ID), _degenerate(degenerate) {
         }
 
         CandidateCycle(const CandidateCycle &c) :
-                _tree(c._tree), _e(c._e), _weight(c._weight), _edge_id(c._edge_id) {
+                _tree(c._tree), _e(c._e), _weight(c._weight), _edge_id(c._edge_id), _degenerate(c._degenerate) {
         }
 
         CandidateCycle& operator=(const CandidateCycle &other) {
@@ -431,8 +505,13 @@ namespace parmcb {
                 _e = other._e;
                 _weight = other._weight;
                 _edge_id = other._edge_id;
+                _degenerate = other._degenerate;
             }
             return *this;
+        }
+
+        bool degenerate() const {
+            return _degenerate;
         }
 
         static const std::size_t NO_EDGE_ID = static_cast<std::size_t>(-1);
@@ -465,6 +544,7 @@ namespace parmcb {
         Edge _e;
         WeightType _weight;
         std::size_t _edge_id;
+        bool _degenerate;
     };
 
     template<class Graph>
@@ -607,6 +687,9 @@ namespace parmcb {
 
             Edge e = c.edge();
             if (v->parity() ^ u->parity() ^ edge_is_signed) {
+                if (c.degenerate()) {
+                    return build_degenerate(tree, e, use_weight_limit, weight_limit);
+                }
                 // odd cycle, validate
                 bool valid = true;
                 WeightType cycle_weight = boost::get(weight_map, e);
@@ -664,6 +747,31 @@ namespace parmcb {
                 return std::make_tuple(result, cycle_weight, true);
             }
             return std::make_tuple(std::set<Edge> { }, 0.0, false);
+        }
+
+        /*
+         * The cycle of a candidate whose two paths share their first edges: the shared part is removed, and the weight
+         * is the one of the cycle. The weight limit is only used at the end, as the paths are longer than the cycle.
+         */
+        std::tuple<std::set<Edge>, WeightType, bool> build_degenerate(const SPTree<Graph, WeightMap> &tree,
+                const Edge &e, bool use_weight_limit, WeightType weight_limit) const {
+            std::vector<Edge> source_path, target_path;
+            tree.cycle_paths(e, source_path, target_path);
+            std::set<Edge> result;
+            result.insert(e);
+            WeightType cycle_weight = boost::get(weight_map, e);
+            for (const auto *path : { &source_path, &target_path }) {
+                for (const Edge &a : *path) {
+                    if (!result.insert(a).second) {
+                        return std::make_tuple(std::set<Edge> { }, 0.0, false);
+                    }
+                    cycle_weight += boost::get(weight_map, a);
+                }
+            }
+            if (use_weight_limit && cycle_weight > weight_limit) {
+                return std::make_tuple(std::set<Edge> { }, 0.0, false);
+            }
+            return std::make_tuple(result, cycle_weight, true);
         }
 
         const Graph &g;

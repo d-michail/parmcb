@@ -3,9 +3,9 @@
 //    (See accompanying file LICENSE_1_0.txt or copy at
 //          https://www.boost.org/LICENSE_1_0.txt)
 
+#include <cstdlib>
 #include <iostream>
-#include <fstream>
-#include <map>
+#include <iterator>
 #include <list>
 
 #include <boost/config.hpp>
@@ -83,6 +83,11 @@ int main(int argc, char *argv[]) {
 
     }
 
+    // the cycles are a cycle basis, which has one cycle for every independent cycle of the graph
+    if (!parmcb::is_undirected_cycle_basis(graph, cycles)) {
+        std::cerr << "not a cycle basis" << std::endl;
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
 

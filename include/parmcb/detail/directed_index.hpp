@@ -62,6 +62,8 @@ public:
         for (auto ei = er.first; ei != er.second; ++ei) {
             const std::size_t idx = edges.size();
             edges.push_back(*ei);
+            sources.push_back(vertex_index[boost::source(*ei, g)]);
+            targets.push_back(vertex_index[boost::target(*ei, g)]);
             const std::size_t s = vertex_index[boost::source(*ei, g)];
             const std::size_t t = vertex_index[boost::target(*ei, g)];
             adjacency[s].push_back(Arc { idx, t, +1 });
@@ -99,6 +101,20 @@ public:
         return edges[idx];
     }
 
+    /**
+     * Vertex number of the source of an edge.
+     */
+    std::size_t source_of(std::size_t idx) const {
+        return sources[idx];
+    }
+
+    /**
+     * Vertex number of the target of an edge.
+     */
+    std::size_t target_of(std::size_t idx) const {
+        return targets[idx];
+    }
+
     const std::vector<Arc>& arcs(std::size_t v) const {
         return adjacency[v];
     }
@@ -121,6 +137,8 @@ private:
     std::size_t n;
     std::size_t components;
     std::vector<Edge> edges;
+    std::vector<std::size_t> sources;
+    std::vector<std::size_t> targets;
     std::vector<std::vector<Arc>> adjacency;
     std::vector<std::size_t> coordinate;
     std::vector<std::size_t> coordinate_edge;

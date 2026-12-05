@@ -1,9 +1,10 @@
 cmake_minimum_required (VERSION 3.10 FATAL_ERROR)
 
-project (parmcb CXX)
+project (parmcb VERSION 0.2.0 LANGUAGES CXX)
 
-set(VERSION "0.2")
-set(PACKAGE_VERSION "0.2")
+# the version is declared only in project(), the others follow it
+set(VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+set(PACKAGE_VERSION "${PROJECT_VERSION}")
 set(DESCRIPTION "Parallel Minimum Cycle Basis Library")
 
 set(LANGUAGES CXX)

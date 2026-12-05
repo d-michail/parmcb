@@ -151,6 +151,8 @@ const CertifiedEntry certified_algorithms[] = {
             mpi::communicator &world) { return parmcb::mcb_sva_iso_binary_search_tbb_certified_mpi(g, w, o, c, world, 1e-9, 12345); } },
 };
 
+void check_same_weight(mpi::communicator &world, double w, const std::string &what);
+
 /*
  * Run all the algorithms on a graph and check the results on rank 0.
  */
@@ -161,10 +163,12 @@ void check_graph(mpi::communicator &world, Graph &g, double expected, const std:
         const double w = entry.algorithm(g, weight, std::back_inserter(cycles), world);
         // all the processes must be finished with this algorithm before the next one starts
         world.barrier();
+        const std::string what = description + ", " + entry.name + ", " + std::to_string(world.size()) + " processes";
+        // every process returns the weight, and not only the one which outputs the cycles
+        check_same_weight(world, w, what);
         if (world.rank() != 0)
             continue;
 
-        const std::string what = description + ", " + entry.name + ", " + std::to_string(world.size()) + " processes";
         if (std::fabs(w - expected) > 1e-9 * std::max(1.0, expected))
             fail(world, what + ": weight " + std::to_string(w) + " instead of " + std::to_string(expected));
         if (cycles.size() != dimension_of(g))
@@ -443,6 +447,54 @@ void check_directed(mpi::communicator &world, std::size_t n, const std::vector<o
 }
 
 /*
+ * The 2-approximation with landmarks and the processes of MPI: a cycle basis of weight between the minimum and twice the
+ * minimum, whatever the landmarks are and the number of processes, which is the same on all the processes. The graph has
+ * no loops and no multiple edges. The cycles of the same weight may be chosen differently than by the sequential
+ * algorithm, hence only the guarantee is checked, and that the weight is the one of the cycles.
+ */
+void check_landmark(mpi::communicator &world, Graph &g, double minimum, const std::string &description,
+        std::uint64_t seed) {
+    auto weight = get(edge_weight, g);
+    for (std::size_t landmarks : { 0, 1, 2, 5 }) {
+        for (int threads = 0; threads < 2; threads++) {
+            std::vector<Cycle> cycles;
+            // only the seed of the root is used
+            const std::uint64_t my_seed = seed + static_cast<std::uint64_t>(world.rank());
+            const double w = threads ? parmcb::approx2_mcb_sva_landmark_trees_tbb_mpi(g, weight, std::back_inserter(cycles), world, my_seed, landmarks)
+                    : parmcb::approx2_mcb_sva_landmark_trees_mpi(g, weight, std::back_inserter(cycles), world, my_seed, landmarks);
+            world.barrier();
+            const std::string what = description + ", landmarks " + std::to_string(landmarks) + (threads ? " tbb, " : ", ")
+                    + std::to_string(world.size()) + " processes";
+            check_same_weight(world, w, what);
+            if (world.rank() != 0) {
+                if (!cycles.empty())
+                    fail(world, what + ": output on a process which is not the root");
+                continue;
+            }
+            const double tolerance = 1e-9 * std::max(1.0, minimum);
+            if (w < minimum - tolerance)
+                fail(world, what + ": weight " + std::to_string(w) + " is less than the minimum " + std::to_string(minimum));
+            if (w > 2.0 * minimum + tolerance)
+                fail(world, what + ": weight " + std::to_string(w) + " is more than twice the minimum " + std::to_string(minimum));
+            if (cycles.size() != dimension_of(g))
+                fail(world, what + ": " + std::to_string(cycles.size()) + " cycles instead of " + std::to_string(dimension_of(g)));
+            else if (!parmcb::is_undirected_cycle_basis(g, cycles))
+                fail(world, what + ": not a cycle basis");
+            double sum = 0.0;
+            for (const auto &c : cycles) {
+                std::set<Edge> distinct(c.begin(), c.end());
+                if (distinct.size() != c.size() || !parmcb::is_cycle(g, c))
+                    fail(world, what + ": not a simple cycle");
+                for (const auto &e : c)
+                    sum += get(edge_weight, g, e);
+            }
+            if (std::fabs(sum - w) > 1e-9 * std::max(1.0, w))
+                fail(world, what + ": reported weight differs from the weight of the cycles");
+        }
+    }
+}
+
+/*
  * The directed approximation algorithm with the processes of MPI: a directed cycle basis of weight between the minimum
  * and 2k-1 times the minimum, which is the one of the sequential algorithm with the same seed, whatever the number of
  * processes. The graphs have loops, parallel and antiparallel edges.
@@ -572,6 +624,60 @@ int main(int argc, char *argv[]) {
         std::vector<oracle::EdgeSpec> no_edges;
         Graph empty = build(no_edges, 4);
         check_approximation(world, empty, 0.0, "a graph without edges");
+    }
+
+    // the 2-approximation with landmarks: small simple graphs against the oracle, with ties and distinct weights
+    for (int max_weight : { 1, 6 }) {
+        std::mt19937 rng(8000 + max_weight);
+        for (int it = 0; it < 10; it++) {
+            const std::size_t n = 4 + rng() % 7;
+            auto specs = oracle::random_edges(rng, n, n + 1 + rng() % 9, true, max_weight);
+            Graph g = build(specs, n);
+            check_landmark(world, g, oracle::minimum_cycle_basis_weight_gf2(n, specs),
+                    "landmark graph " + std::to_string(it) + " max weight " + std::to_string(max_weight), 100 + it);
+        }
+    }
+    {
+        // graphs for which the cycles of the closed walks of the landmarks are needed to span the cycle space
+        struct Case {
+            std::size_t n;
+            std::uint64_t seed;
+            std::vector<oracle::EdgeSpec> edges;
+        };
+        const std::vector<Case> cases = {
+            { 9, 153, { {1,6,1}, {0,8,1}, {1,7,1}, {4,8,1}, {5,3,1}, {3,8,1}, {7,0,1}, {0,1,1}, {2,6,1}, {6,5,1}, {6,7,1} } },
+            { 7, 3724, { {3,0,7}, {6,0,6}, {3,5,9}, {1,4,7}, {2,3,1}, {1,2,1}, {5,6,9}, {1,5,4}, {1,0,1}, {6,2,6}, {5,4,2}, {6,1,8}, {6,3,8}, {0,2,8} } },
+            { 9, 486, { {2,6,1}, {4,3,1}, {1,4,1}, {5,8,1}, {4,0,1}, {7,0,1}, {2,7,1}, {2,1,1}, {8,6,1}, {8,2,1}, {5,6,1} } },
+        };
+        for (const auto &c : cases) {
+            Graph g = build(c.edges, c.n);
+            check_landmark(world, g, oracle::minimum_cycle_basis_weight_gf2(c.n, c.edges), "landmark closed walks graph", c.seed);
+        }
+        // a tree, a triangle, an edgeless graph, and a disconnected graph, with more processes than candidates
+        std::vector<oracle::EdgeSpec> path = { {0,1,1}, {1,2,1}, {2,3,1} };
+        Graph tree = build(path, 4);
+        check_landmark(world, tree, 0.0, "landmark tree", 3);
+        std::vector<oracle::EdgeSpec> triangle = { {0,1,1}, {1,2,2}, {2,0,4} };
+        Graph triangle_graph = build(triangle, 3);
+        check_landmark(world, triangle_graph, 7.0, "landmark triangle", 3);
+        std::vector<oracle::EdgeSpec> none;
+        Graph empty = build(none, 5);
+        check_landmark(world, empty, 0.0, "landmark edgeless graph", 3);
+        std::vector<oracle::EdgeSpec> two = { {0,1,1}, {1,2,1}, {2,0,1}, {4,5,2}, {5,6,2}, {6,7,2}, {7,4,2}, {4,6,3} };
+        Graph disconnected = build(two, 9);
+        check_landmark(world, disconnected, oracle::minimum_cycle_basis_weight_gf2(9, two), "landmark disconnected graph", 3);
+    }
+    // larger graphs, against the exact weight of the same algorithms of the library
+    {
+        std::mt19937 rng(8100);
+        for (int it = 0; it < 3; it++) {
+            const std::size_t n = 60 + rng() % 40;
+            auto specs = oracle::random_edges(rng, n, 2 * n + rng() % n, true, it == 0 ? 1 : 30);
+            Graph g = build(specs, n);
+            std::vector<Cycle> exact;
+            const double minimum = parmcb::mcb_sva_horton_trees(g, get(edge_weight, g), std::back_inserter(exact));
+            check_landmark(world, g, minimum, "landmark graph with " + std::to_string(n) + " vertices", 200 + it);
+        }
     }
 
     // the directed approximation algorithm against the oracle and the sequential algorithm

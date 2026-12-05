@@ -277,6 +277,12 @@ among them with the support vector algorithm, as for the other tree algorithms.
   and the algorithms which are exact and use the binary search over the isometric cycles are usually as fast or faster.
   The advantage of this one is the deterministic guarantee, without a probability of error.
 * The demo `mcb-dimacs` has the options `--landmarktrees`, `--landmarks` and `--seed`.
+* MPI versions `approx2_mcb_sva_landmark_trees_mpi` and `approx2_mcb_sva_landmark_trees_tbb_mpi` are in
+  `<parmcb/mpi/parmcb.hpp>`, and are called by all the processes with the same graph. The process of rank 0 chooses the
+  landmarks, with its seed, and builds the collection, which is divided among the processes, and every process cuts
+  its trees to the paths of its cycles. The cycles are output at the process of rank 0, and all the processes return
+  the weight. The basis may differ from the sequential one among cycles of the same weight. The demo `mcb-dimacs-mpi`
+  has the same options.
 
 ## Certificates of optimality
 

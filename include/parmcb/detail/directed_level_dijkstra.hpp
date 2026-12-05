@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/detail/directed_search.hpp>
 
 namespace parmcb {
 
@@ -32,7 +33,11 @@ namespace detail {
  * is a cycle with a non-zero inner product. As in the signed graph technique for the undirected
  * case, it is enough to settle every vertex at most twice during a single-source search.
  *
- * Ties in the weight are broken in favor of the cycle with the fewest edges.
+ * Ties in the weight are broken in favor of the cycle with the fewest edges, and then of the one found from the
+ * smallest source vertex. The result is the same whether the searches from the different sources are executed
+ * sequentially or in parallel.
+ *
+ * @tparam Parallel execute the searches from different sources in parallel using TBB
  *
  * @param index the graph index
  * @param weights positive edge weights, indexed by edge number
@@ -42,7 +47,7 @@ namespace detail {
  * @param cycle_weight output, the weight of the cycle
  * @return true if a cycle was found, false otherwise
  */
-template<class Graph, class W, class P>
+template<bool Parallel = false, class Graph, class W, class P>
 bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::vector<W> &weights,
         const std::vector<P> &x, const P &p, std::vector<std::pair<std::size_t, int>> &cycle, W &cycle_weight) {
 
@@ -63,102 +68,111 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
                 return false;
             if (o.dist < dist)
                 return true;
-            return num_edges > o.num_edges;
+            if (num_edges != o.num_edges)
+                return num_edges > o.num_edges;
+            // total order, so that the order of extraction does not depend on the layout of the heap
+            return key > o.key;
         }
     };
 
     const std::uint64_t n = index.num_vertices();
     const std::uint64_t level_stride = n;
     const std::uint64_t modulus = static_cast<std::uint64_t>(p);
+    SharedBound<W> bound;
 
-    bool best_found = false;
-    W best_weight = W();
-    std::size_t best_num_edges = 0;
-    std::vector<std::pair<std::size_t, int>> best_walk;
+    /*
+     * Searches from the sources in [begin,end). Returns the best candidate among them.
+     */
+    auto search_range = [&](std::size_t begin, std::size_t end) {
+        DirectedCandidate<W> best;
 
-    std::vector<unsigned char> settled(n, 0);
-    std::vector<std::size_t> touched;
-    std::unordered_map<std::uint64_t, Label> labels;
-    std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
+        std::vector<unsigned char> settled(n, 0);
+        std::vector<std::size_t> touched;
+        std::unordered_map<std::uint64_t, Label> labels;
+        std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
 
-    for (std::uint64_t s = 0; s < n; s++) {
-        labels.clear();
-        queue = decltype(queue)();
-        for (auto v : touched) {
-            settled[v] = 0;
-        }
-        touched.clear();
-
-        labels[s] = Label { W(), 0, s, 0, 0 };
-        queue.push(QueueEntry { W(), 0, s });
-
-        while (!queue.empty()) {
-            const QueueEntry top = queue.top();
-            queue.pop();
-
-            const Label cur = labels.at(top.key);
-            if (top.dist != cur.dist || top.num_edges != cur.num_edges) {
-                continue; // stale entry
+        for (std::uint64_t s = begin; s < end; s++) {
+            labels.clear();
+            queue = decltype(queue)();
+            for (auto v : touched) {
+                settled[v] = 0;
             }
+            touched.clear();
 
-            const std::uint64_t u = top.key % level_stride;
-            const std::uint64_t ul = top.key / level_stride;
+            labels[s] = Label { W(), 0, s, 0, 0 };
+            queue.push(QueueEntry { W(), 0, s });
 
-            if (u == s && ul != 0) {
-                // found shortest closed walk from (s,0) to (s,l), l != 0
-                if (!best_found || cur.dist < best_weight
-                        || (!(best_weight < cur.dist) && cur.num_edges < best_num_edges)) {
-                    best_found = true;
-                    best_weight = cur.dist;
-                    best_num_edges = cur.num_edges;
-                    best_walk.clear();
-                    std::uint64_t k = top.key;
-                    while (k != s) {
-                        const Label &l = labels.at(k);
-                        best_walk.emplace_back(l.pred_edge, l.pred_sign);
-                        k = l.pred;
+            while (!queue.empty()) {
+                const QueueEntry top = queue.top();
+                queue.pop();
+
+                const Label cur = labels.at(top.key);
+                if (top.dist != cur.dist || top.num_edges != cur.num_edges) {
+                    continue; // stale entry
+                }
+
+                const std::uint64_t u = top.key % level_stride;
+                const std::uint64_t ul = top.key / level_stride;
+
+                if (u == s && ul != 0) {
+                    // found shortest closed walk from (s,0) to (s,l), l != 0
+                    DirectedCandidate<W> found;
+                    found.found = true;
+                    found.weight = cur.dist;
+                    found.num_edges = cur.num_edges;
+                    found.source = s;
+                    bound.improve(found.weight);
+                    if (candidate_less(found, best)) {
+                        std::uint64_t k = top.key;
+                        while (k != s) {
+                            const Label &l = labels.at(k);
+                            found.walk.emplace_back(l.pred_edge, l.pred_sign);
+                            k = l.pred;
+                        }
+                        best = std::move(found);
                     }
+                    break;
                 }
-                break;
-            }
 
-            if (settled[u] >= 2) {
-                continue;
-            }
-            if (settled[u]++ == 0) {
-                touched.push_back(u);
-            }
-
-            for (const auto &arc : index.arcs(u)) {
-                const std::uint64_t xe = static_cast<std::uint64_t>(x[arc.edge]);
-                const std::uint64_t wl = (arc.sign > 0) ? (ul + xe) % modulus : (ul + modulus - xe) % modulus;
-                const std::uint64_t wkey = wl * level_stride + arc.other;
-
-                const W c = cur.dist + weights[arc.edge];
-                if (best_found && best_weight < c) {
+                if (settled[u] >= 2) {
                     continue;
                 }
-                const std::size_t ne = cur.num_edges + 1;
-
-                auto it = labels.find(wkey);
-                if (it == labels.end()) {
-                    labels.emplace(wkey, Label { c, ne, top.key, arc.edge, arc.sign });
-                } else if (c < it->second.dist || (!(it->second.dist < c) && ne < it->second.num_edges)) {
-                    it->second = Label { c, ne, top.key, arc.edge, arc.sign };
-                } else {
-                    continue;
+                if (settled[u]++ == 0) {
+                    touched.push_back(u);
                 }
-                queue.push(QueueEntry { c, ne, wkey });
+
+                for (const auto &arc : index.arcs(u)) {
+                    const std::uint64_t xe = static_cast<std::uint64_t>(x[arc.edge]);
+                    const std::uint64_t wl = (arc.sign > 0) ? (ul + xe) % modulus : (ul + modulus - xe) % modulus;
+                    const std::uint64_t wkey = wl * level_stride + arc.other;
+
+                    const W c = cur.dist + weights[arc.edge];
+                    if (bound.exceeds(c)) {
+                        continue;
+                    }
+                    const std::size_t ne = cur.num_edges + 1;
+
+                    auto it = labels.find(wkey);
+                    if (it == labels.end()) {
+                        labels.emplace(wkey, Label { c, ne, top.key, arc.edge, arc.sign });
+                    } else if (c < it->second.dist || (!(it->second.dist < c) && ne < it->second.num_edges)) {
+                        it->second = Label { c, ne, top.key, arc.edge, arc.sign };
+                    } else {
+                        continue;
+                    }
+                    queue.push(QueueEntry { c, ne, wkey });
+                }
             }
         }
-    }
+        return best;
+    };
 
-    if (!best_found) {
+    DirectedCandidate<W> best = best_over_sources<Parallel, W>(n, search_range);
+    if (!best.found) {
         return false;
     }
-
-    accumulate_walk(best_walk, cycle);
-    cycle_weight = best_weight;
+    accumulate_walk(best.walk, cycle);
+    cycle_weight = best.weight;
     return true;
 }
 

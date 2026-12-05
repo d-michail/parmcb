@@ -53,6 +53,30 @@ typename boost::property_traits<WeightMap>::value_type mcb_dir_sva_signed_monte_
             weight_map, out, error, seed);
 }
 
+#ifdef PARMCB_HAVE_TBB
+
+/**
+ * Parallel version of mcb_dir_sva_signed, using TBB. Gives exactly the same result.
+ */
+template<class Graph, class WeightMap, class CycleOutputIterator, class P = parmcb::ptype>
+typename boost::property_traits<WeightMap>::value_type mcb_dir_sva_signed_tbb(const Graph &g, const WeightMap &weight_map,
+        const P &p, CycleOutputIterator out) {
+    return detail::mcb_directed_fixed_prime<detail::PairPathsKernelTbb>(g, weight_map, out, p);
+}
+
+/**
+ * Parallel version of mcb_dir_sva_signed_monte_carlo, using TBB. Gives exactly the same result for the same seed.
+ */
+template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
+typename boost::property_traits<WeightMap>::value_type mcb_dir_sva_signed_monte_carlo_tbb(const Graph &g,
+        const WeightMap &weight_map, CycleOutputIterator out, double error = 0.375,
+        std::uint64_t seed = std::random_device { }()) {
+    return detail::mcb_directed_monte_carlo<detail::PairPathsKernelTbb, Graph, WeightMap, CycleOutputIterator, P>(g,
+            weight_map, out, error, seed);
+}
+
+#endif
+
 } // parmcb
 
 #endif

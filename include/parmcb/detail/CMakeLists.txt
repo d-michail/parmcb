@@ -3,6 +3,7 @@ install(FILES
         dir_cycles_dijkstra.hpp
         directed_index.hpp
         directed_level_dijkstra.hpp
+        directed_search.hpp
         bfs.hpp 
         cycles.hpp 
         dijkstra.hpp 

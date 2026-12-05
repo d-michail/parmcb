@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/detail/directed_search.hpp>
 
 namespace parmcb {
 
@@ -38,6 +39,10 @@ namespace detail {
  * of w extended by a is, as its residue differs from that of the first path of w. This allows computing all second
  * paths with a single Dijkstra search, initialized by the first kind of candidates.
  *
+ * Among cycles of equal weight the one found from the smallest source vertex is returned. The result is the same
+ * whether the searches from the different sources are executed sequentially or in parallel.
+ *
+ * @tparam Parallel execute the searches from different sources in parallel using TBB
  * @param index the graph index
  * @param weights positive edge weights, indexed by edge number
  * @param x the vector, indexed by edge number, with values in [0,p)
@@ -46,7 +51,7 @@ namespace detail {
  * @param cycle_weight output, the weight of the cycle
  * @return true if a cycle was found, false otherwise
  */
-template<class Graph, class W, class P>
+template<bool Parallel = false, class Graph, class W, class P>
 bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, const std::vector<W> &weights,
         const std::vector<P> &x, const P &p, std::vector<std::pair<std::size_t, int>> &cycle, W &cycle_weight) {
 
@@ -64,7 +69,12 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
         W dist;
         std::size_t vertex;
         bool operator>(const QueueEntry &o) const {
-            return o.dist < dist;
+            if (dist < o.dist)
+                return false;
+            if (o.dist < dist)
+                return true;
+            // total order, so that the order of extraction does not depend on the layout of the heap
+            return vertex > o.vertex;
         }
     };
     typedef std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> Queue;
@@ -76,159 +86,165 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
         return (sign > 0) ? P((residue + xe) % p) : P((residue + p - xe) % p);
     };
 
-    std::vector<Label> first(n), second(n);
-    std::vector<char> settled(n);
+    /*
+     * Searches from the sources in [begin,end). Returns the best candidate among them.
+     */
+    auto search_range = [&](std::size_t begin, std::size_t end) {
+        DirectedCandidate<W> best;
+        std::vector<Label> first(n), second(n);
+        std::vector<char> settled(n);
 
-    bool best_found = false;
-    W best_weight = W();
-    std::vector<std::pair<std::size_t, int>> best_walk;
+        for (std::size_t s = begin; s < end; s++) {
+            std::fill(first.begin(), first.end(), Label());
+            std::fill(second.begin(), second.end(), Label());
 
-    for (std::size_t s = 0; s < n; s++) {
-        std::fill(first.begin(), first.end(), Label());
-        std::fill(second.begin(), second.end(), Label());
-
-        /*
-         * First paths
-         */
-        std::fill(settled.begin(), settled.end(), 0);
-        {
-            Queue queue;
-            first[s].reached = true;
-            queue.push(QueueEntry { W(), s });
-            while (!queue.empty()) {
-                const QueueEntry top = queue.top();
-                queue.pop();
-                const std::size_t u = top.vertex;
-                if (settled[u])
-                    continue;
-                settled[u] = 1;
-
-                for (const auto &arc : index.arcs(u)) {
-                    const std::size_t y = arc.other;
-                    if (y == s || settled[y])
+            /*
+             * First paths
+             */
+            std::fill(settled.begin(), settled.end(), 0);
+            {
+                Queue queue;
+                first[s].reached = true;
+                queue.push(QueueEntry { W(), s });
+                while (!queue.empty()) {
+                    const QueueEntry top = queue.top();
+                    queue.pop();
+                    const std::size_t u = top.vertex;
+                    if (settled[u])
                         continue;
-                    const W c = first[u].dist + weights[arc.edge];
-                    if (!first[y].reached || c < first[y].dist) {
-                        Label &l = first[y];
-                        l.reached = true;
-                        l.dist = c;
-                        l.residue = extend(first[u].residue, arc.sign, x[arc.edge]);
-                        l.pred_vertex = u;
-                        l.pred_level = 1;
-                        l.pred_edge = arc.edge;
-                        l.pred_sign = arc.sign;
-                        queue.push(QueueEntry { c, y });
+                    settled[u] = 1;
+
+                    for (const auto &arc : index.arcs(u)) {
+                        const std::size_t y = arc.other;
+                        if (y == s || settled[y])
+                            continue;
+                        const W c = first[u].dist + weights[arc.edge];
+                        if (!first[y].reached || c < first[y].dist) {
+                            Label &l = first[y];
+                            l.reached = true;
+                            l.dist = c;
+                            l.residue = extend(first[u].residue, arc.sign, x[arc.edge]);
+                            l.pred_vertex = u;
+                            l.pred_level = 1;
+                            l.pred_edge = arc.edge;
+                            l.pred_sign = arc.sign;
+                            queue.push(QueueEntry { c, y });
+                        }
                     }
                 }
             }
-        }
 
-        /*
-         * Second paths
-         */
-        std::fill(settled.begin(), settled.end(), 0);
-        {
-            Queue queue;
-            // candidates whose last edge continues a first path
-            for (std::size_t y = 0; y < n; y++) {
-                if (y == s || !first[y].reached)
-                    continue;
-                for (const auto &back : index.arcs(y)) {
-                    // back is a traversal y -> w, the path uses it in the other direction
-                    const std::size_t w = back.other;
-                    if (!first[w].reached)
+            /*
+             * Second paths
+             */
+            std::fill(settled.begin(), settled.end(), 0);
+            {
+                Queue queue;
+                // candidates whose last edge continues a first path
+                for (std::size_t y = 0; y < n; y++) {
+                    if (y == s || !first[y].reached)
                         continue;
-                    const int sign = -back.sign;
-                    const P r = extend(first[w].residue, sign, x[back.edge]);
-                    if (r == first[y].residue)
-                        continue;
-                    const W c = first[w].dist + weights[back.edge];
-                    if (!second[y].reached || c < second[y].dist) {
-                        Label &l = second[y];
-                        l.reached = true;
-                        l.dist = c;
-                        l.residue = r;
-                        l.pred_vertex = w;
-                        l.pred_level = 1;
-                        l.pred_edge = back.edge;
-                        l.pred_sign = sign;
+                    for (const auto &back : index.arcs(y)) {
+                        // back is a traversal y -> w, the path uses it in the other direction
+                        const std::size_t w = back.other;
+                        if (!first[w].reached)
+                            continue;
+                        const int sign = -back.sign;
+                        const P r = extend(first[w].residue, sign, x[back.edge]);
+                        if (r == first[y].residue)
+                            continue;
+                        const W c = first[w].dist + weights[back.edge];
+                        if (!second[y].reached || c < second[y].dist) {
+                            Label &l = second[y];
+                            l.reached = true;
+                            l.dist = c;
+                            l.residue = r;
+                            l.pred_vertex = w;
+                            l.pred_level = 1;
+                            l.pred_edge = back.edge;
+                            l.pred_sign = sign;
+                        }
+                    }
+                    if (second[y].reached) {
+                        queue.push(QueueEntry { second[y].dist, y });
                     }
                 }
-                if (second[y].reached) {
-                    queue.push(QueueEntry { second[y].dist, y });
-                }
-            }
 
-            while (!queue.empty()) {
-                const QueueEntry top = queue.top();
-                queue.pop();
-                const std::size_t v = top.vertex;
-                if (settled[v] || second[v].dist < top.dist)
-                    continue;
-                settled[v] = 1;
+                while (!queue.empty()) {
+                    const QueueEntry top = queue.top();
+                    queue.pop();
+                    const std::size_t v = top.vertex;
+                    if (settled[v] || second[v].dist < top.dist)
+                        continue;
+                    settled[v] = 1;
 
-                for (const auto &arc : index.arcs(v)) {
-                    const std::size_t y = arc.other;
-                    if (y == s || settled[y] || !first[y].reached)
-                        continue;
-                    const P r = extend(second[v].residue, arc.sign, x[arc.edge]);
-                    if (r == first[y].residue)
-                        continue;
-                    const W c = second[v].dist + weights[arc.edge];
-                    if (!second[y].reached || c < second[y].dist) {
-                        Label &l = second[y];
-                        l.reached = true;
-                        l.dist = c;
-                        l.residue = r;
-                        l.pred_vertex = v;
-                        l.pred_level = 2;
-                        l.pred_edge = arc.edge;
-                        l.pred_sign = arc.sign;
-                        queue.push(QueueEntry { c, y });
+                    for (const auto &arc : index.arcs(v)) {
+                        const std::size_t y = arc.other;
+                        if (y == s || settled[y] || !first[y].reached)
+                            continue;
+                        const P r = extend(second[v].residue, arc.sign, x[arc.edge]);
+                        if (r == first[y].residue)
+                            continue;
+                        const W c = second[v].dist + weights[arc.edge];
+                        if (!second[y].reached || c < second[y].dist) {
+                            Label &l = second[y];
+                            l.reached = true;
+                            l.dist = c;
+                            l.residue = r;
+                            l.pred_vertex = v;
+                            l.pred_level = 2;
+                            l.pred_edge = arc.edge;
+                            l.pred_sign = arc.sign;
+                            queue.push(QueueEntry { c, y });
+                        }
                     }
                 }
             }
-        }
 
-        /*
-         * Close the paths with an edge u -> s
-         */
-        for (const auto &arc : index.arcs(s)) {
-            if (arc.sign != -1)
-                continue; // only edges having s as target, each edge is considered once
-            const std::size_t u = arc.other;
-            const P xe = x[arc.edge];
-            for (int level = 1; level <= 2; level++) {
-                const Label &l = (level == 1) ? first[u] : second[u];
-                if (!l.reached)
-                    continue;
-                if (extend(l.residue, +1, xe) == 0)
-                    continue;
-                const W c = l.dist + weights[arc.edge];
-                if (best_found && !(c < best_weight))
-                    continue;
+            /*
+             * Close the paths with an edge u -> s
+             */
+            for (const auto &arc : index.arcs(s)) {
+                if (arc.sign != -1)
+                    continue; // only edges having s as target, each edge is considered once
+                const std::size_t u = arc.other;
+                const P xe = x[arc.edge];
+                for (int level = 1; level <= 2; level++) {
+                    const Label &l = (level == 1) ? first[u] : second[u];
+                    if (!l.reached)
+                        continue;
+                    if (extend(l.residue, +1, xe) == 0)
+                        continue;
+                    const W c = l.dist + weights[arc.edge];
+                    if (best.found && !(c < best.weight))
+                        continue;
 
-                best_found = true;
-                best_weight = c;
-                best_walk.clear();
-                std::size_t v = u;
-                int lvl = level;
-                while (!(v == s && lvl == 1)) {
-                    const Label &pl = (lvl == 1) ? first[v] : second[v];
-                    best_walk.emplace_back(pl.pred_edge, pl.pred_sign);
-                    v = pl.pred_vertex;
-                    lvl = pl.pred_level;
+                    best.found = true;
+                    best.weight = c;
+                    best.num_edges = 0;
+                    best.source = s;
+                    best.walk.clear();
+                    std::size_t v = u;
+                    int lvl = level;
+                    while (!(v == s && lvl == 1)) {
+                        const Label &pl = (lvl == 1) ? first[v] : second[v];
+                        best.walk.emplace_back(pl.pred_edge, pl.pred_sign);
+                        v = pl.pred_vertex;
+                        lvl = pl.pred_level;
+                    }
+                    best.walk.emplace_back(arc.edge, +1);
                 }
-                best_walk.emplace_back(arc.edge, +1);
             }
         }
-    }
+        return best;
+    };
 
-    if (!best_found) {
+    DirectedCandidate<W> best = best_over_sources<Parallel, W>(n, search_range);
+    if (!best.found) {
         return false;
     }
-    accumulate_walk(best_walk, cycle);
-    cycle_weight = best_weight;
+    accumulate_walk(best.walk, cycle);
+    cycle_weight = best.weight;
     return true;
 }
 

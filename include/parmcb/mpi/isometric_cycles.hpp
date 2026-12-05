@@ -44,11 +44,132 @@ struct IsometricCycleWalks {
     std::vector<std::size_t> offsets;
     std::vector<std::uint32_t> from;
     std::vector<std::uint32_t> to;
+    /// the number of the edge of every step, in the order of the edges of the graph
+    std::vector<std::uint32_t> edge;
     std::vector<WeightType> weights;
 
     std::size_t size() const {
         return weights.size();
     }
+};
+
+/**
+ * The number of the bits which are set in a word.
+ */
+inline std::uint32_t popcount64(std::uint64_t x) {
+    x = x - ((x >> 1) & 0x5555555555555555ULL);
+    x = (x & 0x3333333333333333ULL) + ((x >> 2) & 0x3333333333333333ULL);
+    x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0fULL;
+    return static_cast<std::uint32_t>((x * 0x0101010101010101ULL) >> 56);
+}
+
+/**
+ * The number of an edge of a graph without multiple edges, found from the numbers of its two vertices. It is a hash
+ * table with linear probing, which is much faster than a search in a tree.
+ */
+class EdgeNumbers {
+public:
+    static const std::uint32_t NOT_FOUND = static_cast<std::uint32_t>(-1);
+
+    EdgeNumbers(std::size_t vertices, std::size_t edges) : _vertices(vertices) {
+        std::size_t capacity = 16;
+        while (capacity < 4 * edges) {
+            capacity <<= 1;
+        }
+        _mask = capacity - 1;
+        _keys.assign(capacity, static_cast<std::uint64_t>(-1));
+        _numbers.assign(capacity, 0);
+    }
+
+    void insert(std::size_t u, std::size_t v, std::uint32_t number) {
+        put(u, v, number);
+        put(v, u, number);
+    }
+
+    std::uint32_t find(std::size_t u, std::size_t v) const {
+        const std::uint64_t key = static_cast<std::uint64_t>(u) * _vertices + v;
+        for (std::size_t slot = hash(key); ; slot = (slot + 1) & _mask) {
+            if (_keys[slot] == key) {
+                return _numbers[slot];
+            }
+            if (_keys[slot] == static_cast<std::uint64_t>(-1)) {
+                return NOT_FOUND;
+            }
+        }
+    }
+
+private:
+    std::size_t hash(std::uint64_t key) const {
+        return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ULL) >> 20) & _mask;
+    }
+
+    void put(std::size_t u, std::size_t v, std::uint32_t number) {
+        const std::uint64_t key = static_cast<std::uint64_t>(u) * _vertices + v;
+        std::size_t slot = hash(key);
+        while (_keys[slot] != static_cast<std::uint64_t>(-1)) {
+            slot = (slot + 1) & _mask;
+        }
+        _keys[slot] = key;
+        _numbers[slot] = number;
+    }
+
+    std::size_t _vertices;
+    std::size_t _mask;
+    std::vector<std::uint64_t> _keys;
+    std::vector<std::uint32_t> _numbers;
+};
+
+/**
+ * The position of a key in a sorted array of different keys, or a value which is not a position. The keys are
+ * numbers below a bound. When the bound is small enough the answer comes from a bit for every number and the number
+ * of bits before it, which takes no search, and otherwise from a binary search.
+ */
+class SortedKeyLookup {
+public:
+    static const std::size_t NOT_FOUND = static_cast<std::size_t>(-1);
+
+    SortedKeyLookup(const std::vector<std::uint64_t> &keys, std::uint64_t bound) : _keys(keys), _use_bits(false) {
+        if (!std::is_sorted(keys.begin(), keys.end()) || std::adjacent_find(keys.begin(), keys.end()) != keys.end()) {
+            throw std::logic_error("the keys of the cycles are not sorted");
+        }
+        // at most 64 MiB of bits, and fewer than 2^32 keys
+        if (bound / 8 <= (std::uint64_t(64) << 20) && keys.size() < (std::uint64_t(1) << 32)) {
+            _use_bits = true;
+            const std::size_t words = static_cast<std::size_t>(bound / 64 + 1);
+            _bits.assign(words, 0);
+            for (std::uint64_t key : keys) {
+                _bits[key >> 6] |= std::uint64_t(1) << (key & 63);
+            }
+            _before.resize(words);
+            std::uint32_t count = 0;
+            for (std::size_t w = 0; w < words; w++) {
+                _before[w] = count;
+                count += popcount64(_bits[w]);
+            }
+        }
+    }
+
+    std::size_t find(std::uint64_t key) const {
+        if (_use_bits) {
+            const std::size_t word = static_cast<std::size_t>(key >> 6);
+            if (word >= _bits.size()) {
+                return NOT_FOUND;
+            }
+            const std::uint64_t mask = std::uint64_t(1) << (key & 63);
+            if (!(_bits[word] & mask)) {
+                return NOT_FOUND;
+            }
+            return _before[word] + popcount64(_bits[word] & (mask - 1));
+        }
+        auto it = std::lower_bound(_keys.begin(), _keys.end(), key);
+        return it != _keys.end() && *it == key ? static_cast<std::size_t>(it - _keys.begin()) : NOT_FOUND;
+    }
+
+private:
+    const std::vector<std::uint64_t> &_keys;
+    bool _use_bits;
+    std::vector<std::uint64_t> _bits;
+    std::vector<std::uint32_t> _before;
 };
 
 /**
@@ -111,11 +232,12 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
         }
     }
     std::vector<Edge> edges;
-    std::map<Edge, std::size_t> edge_number;
+    EdgeNumbers edge_numbers(n, boost::num_edges(g));
     {
         typename boost::graph_traits<Graph>::edge_iterator ei, eiend;
         for (boost::tie(ei, eiend) = boost::edges(g); ei != eiend; ++ei) {
-            edge_number.emplace(*ei, edges.size());
+            edge_numbers.insert(index_map[boost::source(*ei, g)], index_map[boost::target(*ei, g)],
+                    static_cast<std::uint32_t>(edges.size()));
             edges.push_back(*ei);
         }
     }
@@ -189,7 +311,7 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
                 if (table[xprime * n + v] == x) {
                     partner = static_cast<std::uint64_t>(xprime) * m + ei;
                 } else if (table[v * n + xprime] == u) {
-                    partner = static_cast<std::uint64_t>(v) * m + edge_number.at(tree.node(vertex_of[xprime])->pred());
+                    partner = static_cast<std::uint64_t>(v) * m + edge_numbers.find(xprime, index_map[boost::opposite(tree.node(vertex_of[xprime])->pred(), vertex_of[xprime], g)]);
                 }
             }
             rec.push_back(key);
@@ -237,15 +359,23 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
                 }
                 return x;
             };
-            std::vector<char> bad(count, 0);
-            for (std::size_t i = 0; i < count; i++) {
-                std::size_t partner = count;
-                if (partners[i] != NO_KEY) {
-                    auto it = std::lower_bound(keys.begin(), keys.end(), partners[i]);
-                    if (it != keys.end() && *it == partners[i]) {
-                        partner = static_cast<std::size_t>(it - keys.begin());
+            // the position of the partner of every representation, which are independent searches
+            SortedKeyLookup lookup(keys, static_cast<std::uint64_t>(n) * m);
+            std::vector<std::size_t> partner_of(count, count);
+            for_each_tree<Parallel>(count / 4096 + 1, [&](std::size_t chunk) {
+                const std::size_t end = std::min(count, (chunk + 1) * 4096);
+                for (std::size_t i = chunk * 4096; i < end; i++) {
+                    if (partners[i] != NO_KEY) {
+                        const std::size_t found = lookup.find(partners[i]);
+                        if (found != SortedKeyLookup::NOT_FOUND) {
+                            partner_of[i] = found;
+                        }
                     }
                 }
+            });
+            std::vector<char> bad(count, 0);
+            for (std::size_t i = 0; i < count; i++) {
+                const std::size_t partner = partner_of[i];
                 if (partner == count) {
                     bad[i] = 1;
                 } else {
@@ -282,7 +412,7 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
      * The process of the tree of a cycle finds its steps
      */
     PARMCB_PHASE(phase_walks, PHASE_SETUP);
-    std::vector<std::uint32_t> local_lengths, local_from, local_to;
+    std::vector<std::uint32_t> local_lengths, local_from, local_to, local_edge;
     std::vector<WeightType> local_weights;
     for (std::uint64_t key : chosen) {
         const std::size_t x = static_cast<std::size_t>(key / m);
@@ -294,30 +424,37 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
         const Vertex a = boost::source(e, g);
         const Vertex b = boost::target(e, g);
 
-        std::vector<std::pair<Vertex, Vertex>> up_a, up_b; // (child, parent)
+        struct Up {
+            Vertex child, parent;
+            std::uint32_t edge;
+        };
+        std::vector<Up> up_a, up_b;
         for (int side = 0; side < 2; side++) {
             Vertex w = side == 0 ? a : b;
             auto &up = side == 0 ? up_a : up_b;
             auto node = tree.node(w);
             while (node->has_pred()) {
                 const Vertex parent = boost::opposite(node->pred(), w, g);
-                up.emplace_back(w, parent);
+                up.push_back(Up { w, parent, edge_numbers.find(index_map[w], index_map[parent]) });
                 w = parent;
                 node = tree.node(w);
             }
         }
         std::size_t length = 0;
         for (std::size_t i = up_a.size(); i-- > 0;) {
-            local_from.push_back(static_cast<std::uint32_t>(index_map[up_a[i].second]));
-            local_to.push_back(static_cast<std::uint32_t>(index_map[up_a[i].first]));
+            local_from.push_back(static_cast<std::uint32_t>(index_map[up_a[i].parent]));
+            local_to.push_back(static_cast<std::uint32_t>(index_map[up_a[i].child]));
+            local_edge.push_back(up_a[i].edge);
             length++;
         }
         local_from.push_back(static_cast<std::uint32_t>(index_map[a]));
         local_to.push_back(static_cast<std::uint32_t>(index_map[b]));
+        local_edge.push_back(static_cast<std::uint32_t>(key % m));
         length++;
         for (const auto &s : up_b) {
-            local_from.push_back(static_cast<std::uint32_t>(index_map[s.first]));
-            local_to.push_back(static_cast<std::uint32_t>(index_map[s.second]));
+            local_from.push_back(static_cast<std::uint32_t>(index_map[s.child]));
+            local_to.push_back(static_cast<std::uint32_t>(index_map[s.parent]));
+            local_edge.push_back(s.edge);
             length++;
         }
         local_lengths.push_back(static_cast<std::uint32_t>(length));
@@ -328,11 +465,12 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
 
     {
         PARMCB_PHASE(phase_reduce, PHASE_MPI_REDUCE);
-        std::vector<std::vector<std::uint32_t>> all_lengths, all_from, all_to;
+        std::vector<std::vector<std::uint32_t>> all_lengths, all_from, all_to, all_edge;
         std::vector<std::vector<WeightType>> all_weights;
         boost::mpi::gather(world, local_lengths, all_lengths, 0);
         boost::mpi::gather(world, local_from, all_from, 0);
         boost::mpi::gather(world, local_to, all_to, 0);
+        boost::mpi::gather(world, local_edge, all_edge, 0);
         boost::mpi::gather(world, local_weights, all_weights, 0);
         PARMCB_PHASE_END(phase_reduce);
         if (rank == 0) {
@@ -343,6 +481,7 @@ IsometricCycleWalks<typename boost::property_traits<WeightMap>::value_type> dist
                 }
                 result.from.insert(result.from.end(), all_from[r].begin(), all_from[r].end());
                 result.to.insert(result.to.end(), all_to[r].begin(), all_to[r].end());
+                result.edge.insert(result.edge.end(), all_edge[r].begin(), all_edge[r].end());
             }
         }
     }

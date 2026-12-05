@@ -142,8 +142,9 @@ private:
         std::cout << "Constructing " << _non_spanner_edges.size() << " non-spanner edges cycles with TBB!" << std::endl;
 #endif
 
-        tbb::concurrent_vector<std::list<Edge>> cycles;
-        tbb::concurrent_vector<WeightType> cycles_weights;
+        // the cycles are put at the position of their edge, so that the output is the one of the sequential version
+        std::vector<std::list<Edge>> cycles(_non_spanner_edges.size());
+        std::vector<WeightType> cycles_weights(_non_spanner_edges.size());
         tbb::parallel_for(
                 tbb::blocked_range < std::size_t
                         > (0, _non_spanner_edges.size()),
@@ -215,23 +216,19 @@ private:
                         cycle_edgelist.push_back(e);
                         weight += boost::get(_weight_map, e);
 
-                        cycles.push_back(cycle_edgelist);
-                        cycles_weights.push_back(weight);
+                        cycles[i] = std::move(cycle_edgelist);
+                        cycles_weights[i] = weight;
                     }
                 });
 
-        // parallel reduce weight
-        typedef typename tbb::concurrent_vector<WeightType>::range_type range_type;
-        WeightType total_weight = tbb::parallel_reduce(
-                range_type(cycles_weights.begin(), cycles_weights.end()),
-                WeightType(),
-                [](range_type const &r, WeightType init) -> WeightType {
-                    return std::accumulate(r.begin(), r.end(), init);
-                },
-                std::plus<WeightType>());
+        // the sum in the order of the edges, as the sequential version
+        WeightType total_weight = WeightType();
+        for (const WeightType &weight : cycles_weights) {
+            total_weight += weight;
+        }
 
         // copy cycles
-        std::copy(cycles.begin(), cycles.end(), out);
+        std::copy(std::make_move_iterator(cycles.begin()), std::make_move_iterator(cycles.end()), out);
 
         return total_weight;
     }
@@ -276,7 +273,30 @@ public:
     }
 
     WeightType run(CycleOutputIterator out) {
-        // preconditions check
+        check_parameters();
+
+        PARMCB_PHASE(phase_approx_total, PHASE_APPROX_TOTAL);
+
+        // compute spanner MCB with exact algorithm
+        {
+            PARMCB_PHASE(phase_spanner_exact, PHASE_SPANNER_EXACT);
+            _weight += run_spanner_exact(out);
+        }
+
+        // compute remaining cycles
+        {
+            PARMCB_PHASE(phase_spanner_extend, PHASE_SPANNER_EXTEND);
+            PARMCB_COUNT(COUNTER_EXTEND_SEARCHES, _non_spanner_edges.size());
+            _weight += extend(_non_spanner_edges, out);
+        }
+
+        return _weight;
+    }
+
+    /**
+     * Check the parameters, which is done before anything else.
+     */
+    void check_parameters() const {
         if (_k < 1) {
             throw std::runtime_error(
                     "Invalid value of k < 1 for spanner construction.");
@@ -284,29 +304,40 @@ public:
 #ifdef PARMCB_INVARIANTS_CHECK
         check_edge_length_preconditions();
 #endif
+    }
 
-        PARMCB_PHASE(phase_approx_total, PHASE_APPROX_TOTAL);
+    /**
+     * Compute the minimum cycle basis of the spanner with the exact algorithm, and output its cycles as cycles of
+     * the graph. The exact algorithm may be a collective one, which outputs its cycles at one process only.
+     *
+     * @return the weight of the basis, as the exact algorithm returns it
+     */
+    WeightType run_spanner_exact(CycleOutputIterator out) {
+        EdgeWeightMapType spanner_weight_map = get(boost::edge_weight, _spanner);
+        return run_exact_algorithm_on_spanner(spanner_weight_map, out);
+    }
 
-        // compute spanner MCB with exact algorithm
-        EdgeWeightMapType spanner_weight_map = get(boost::edge_weight,
-                _spanner);
-        {
-            PARMCB_PHASE(phase_spanner_exact, PHASE_SPANNER_EXACT);
-            _weight += run_exact_algorithm_on_spanner(spanner_weight_map, out);
-        }
+    /**
+     * The edges of the graph which are not in the spanner, in the order of the construction.
+     */
+    const std::vector<Edge> &non_spanner_edges() const {
+        return _non_spanner_edges;
+    }
 
-        // compute remaining cycles
-        {
-            PARMCB_PHASE(phase_spanner_extend, PHASE_SPANNER_EXTEND);
-            PARMCB_COUNT(COUNTER_EXTEND_SEARCHES, _non_spanner_edges.size());
-            parmcb::detail::NonSpannerEdgesCycleBuilder<Graph, WeightMap,
-                    ParallelUsingTBB> non_spanner_edges_cycle_builder(_g,
-                    _weight_map, _spanner, _spanner_index_map, _edge_spanner_to_g,
-                    spanner_weight_map, _non_spanner_edges, _vertex_g_to_spanner);
-            _weight += non_spanner_edges_cycle_builder(out);
-        }
-
-        return _weight;
+    /**
+     * Output the cycles of some edges which are not in the spanner, each made of the edge and a shortest path of
+     * the spanner between its end points, in the order of the edges.
+     *
+     * @return the sum of the weights of the cycles, added in the order of the edges
+     */
+    template<class Output>
+    WeightType extend(const std::vector<Edge> &edges, Output out) {
+        EdgeWeightMapType spanner_weight_map = get(boost::edge_weight, _spanner);
+        parmcb::detail::NonSpannerEdgesCycleBuilder<Graph, WeightMap,
+                ParallelUsingTBB> non_spanner_edges_cycle_builder(_g,
+                _weight_map, _spanner, _spanner_index_map, _edge_spanner_to_g,
+                spanner_weight_map, edges, _vertex_g_to_spanner);
+        return non_spanner_edges_cycle_builder(out);
     }
 
 private:
@@ -415,7 +446,7 @@ private:
 
     }
 
-    void check_edge_length_preconditions() {
+    void check_edge_length_preconditions() const {
         EdgeIt ei, ei_end;
         for (std::tie(ei, ei_end) = boost::edges(_g); ei != ei_end; ++ei) {
             Edge e = *ei;

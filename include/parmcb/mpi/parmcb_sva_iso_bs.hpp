@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -64,17 +65,18 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_mpi_impl(c
     WeightType mcb_weight = WeightType();
     if (world.rank() == 0) {
         PARMCB_PHASE(phase_setup, PHASE_SETUP);
-        const auto index_map = boost::get(boost::vertex_index, g);
-        std::vector<Vertex> vertex_of(boost::num_vertices(g));
+        // the processes number the edges in the order of the edges of the graph, and send the numbers of the steps
+        std::vector<Edge> edges;
+        std::vector<std::uint32_t> coordinate_of_edge;
         {
-            typename boost::graph_traits<Graph>::vertex_iterator vi, viend;
-            for (boost::tie(vi, viend) = boost::vertices(g); vi != viend; ++vi) {
-                vertex_of[index_map[*vi]] = *vi;
+            typename boost::graph_traits<Graph>::edge_iterator ei, eiend;
+            for (boost::tie(ei, eiend) = boost::edges(g); ei != eiend; ++ei) {
+                edges.push_back(*ei);
+                const std::size_t idx = forest_index(*ei);
+                coordinate_of_edge.push_back(idx < csd ? static_cast<std::uint32_t>(idx)
+                        : std::numeric_limits<std::uint32_t>::max());
             }
         }
-        auto edge_of_step = [&](std::size_t step) {
-            return boost::edge(vertex_of[walks.from[step]], vertex_of[walks.to[step]], g).first;
-        };
 
         // sort the cycles by weight, keeping the order of the detection for the same weight
         std::vector<std::size_t> order(walks.size());
@@ -90,9 +92,9 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_mpi_impl(c
         for (std::size_t j = 0; j < order.size(); j++) {
             const std::size_t c = order[j];
             for (std::size_t step = walks.offsets[c]; step < walks.offsets[c + 1]; step++) {
-                const std::size_t idx = forest_index(edge_of_step(step));
-                if (idx < csd) {
-                    coordinates[j].push_back(static_cast<std::uint32_t>(idx));
+                const std::uint32_t coordinate = coordinate_of_edge[walks.edge[step]];
+                if (coordinate != std::numeric_limits<std::uint32_t>::max()) {
+                    coordinates[j].push_back(coordinate);
                 }
             }
             std::sort(coordinates[j].begin(), coordinates[j].end());
@@ -101,10 +103,10 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_mpi_impl(c
         PARMCB_COUNT(COUNTER_CANDIDATES, order.size());
         PARMCB_PHASE_END(phase_setup);
 
-        auto expand = [&](std::size_t j, std::set<Edge> &edges) {
+        auto expand = [&](std::size_t j, std::set<Edge> &edge_set) {
             const std::size_t c = order[j];
             for (std::size_t step = walks.offsets[c]; step < walks.offsets[c + 1]; step++) {
-                edges.insert(edge_of_step(step));
+                edge_set.insert(edges[walks.edge[step]]);
             }
         };
         mcb_weight = iso_bs_loop<Graph, WeightType, CycleOutputIterator, ParallelUsingTBB>(forest_index, coordinates,

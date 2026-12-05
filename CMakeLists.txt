@@ -161,6 +161,7 @@ set(
     "test_directed_primes.cpp"
     "test_approx_mcb_directed.cpp"
     "test_mcb_unweighted.cpp"
+    "test_mcb_horton.cpp"
     "test_approx_weighted.cpp"
     "test_weighted_signed_search.cpp"
     "test_sptrees_lookup.cpp"

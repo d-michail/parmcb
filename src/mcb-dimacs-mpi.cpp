@@ -42,6 +42,14 @@ auto create_algo(const po::variables_map &vm)
             }
             mcb_weight = parmcb::mcb_sva_signed_tbb_mpi(graph, weight_map, out, world);
         }
+        else if (vm["hortontrees"].as<bool>())
+        {
+            if (world.rank() == 0)
+            {
+                std::cout << "Using MCB_SVA_HORTON_TREES_TBB_MPI" << std::endl;
+            }
+            mcb_weight = parmcb::mcb_sva_horton_trees_tbb_mpi(graph, weight_map, out, world);
+        }
         else if (vm["fvstrees"].as<bool>())
         {
             if (world.rank() == 0)
@@ -72,7 +80,7 @@ int main(int argc, char *argv[])
         po::options_description desc(
             "Computes the minimum cycle basis of a weighted undirected graph given in DIMACS format");
         // @formatter:off
-        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
+        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("hortontrees", po::value<bool>()->default_value(false), "Use the cycles collection of Horton, which has the trees of all the vertices")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
 #ifdef PARMCB_PROFILING
                 ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file (one file for every process, with the rank as suffix)")
 #endif

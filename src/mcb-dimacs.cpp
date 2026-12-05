@@ -47,6 +47,18 @@ auto create_algo(const po::variables_map& vm) {
                 std::cout << "Using MCB_SVA_SIGNED" << std::endl;
                 mcb_weight = parmcb::mcb_sva_signed(graph, weight_map, out);
             }
+        } else if (vm["hortontrees"].as<bool>()) {
+            if (vm["parallel"].as<bool>()) {
+    #ifdef PARMCB_HAVE_TBB
+                std::cout << "Using MCB_SVA_HORTON_TREES_TBB" << std::endl;
+                mcb_weight = parmcb::mcb_sva_horton_trees_tbb(graph, weight_map, out);
+    #else
+                std::cerr << "TBB not supported, bailing out." << std::endl;
+    #endif
+            } else {
+                std::cout << "Using MCB_SVA_HORTON_TREES" << std::endl;
+                mcb_weight = parmcb::mcb_sva_horton_trees(graph, weight_map, out);
+            }
         } else if (vm["fvstrees"].as<bool>()) {
             if (vm["parallel"].as<bool>()) {
     #ifdef PARMCB_HAVE_TBB
@@ -93,6 +105,7 @@ int main(int argc, char *argv[]) {
                 ("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")
                 ("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")
                 ("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")
+                ("hortontrees", po::value<bool>()->default_value(false), "Use the cycles collection of Horton, which has the trees of all the vertices")
                 ("parallel,p", po::value<bool>()->default_value(true), "Use parallelization")
                 ("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
                 ("cores", po::value<int>()->default_value(0), "Number of cores")

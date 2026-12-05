@@ -66,7 +66,37 @@ All these different implementations support weighted undirected graphs which (a)
 (b) do not contain multiple edges, and (c) all edge weights are positive. If your graph has self-loops, 
 multiple edges or zero weight edges, you need to handle those in a preprocessing step.
 
-Two demos programs are included which read a graph in DIMACS format and compute a minimum cycle basis.
+### Directed Graphs
+
+A cycle of a directed graph is a cycle of the underlying undirected graph where every edge is traversed
+either along or against its direction. It is a vector in Q^m with coefficient +1 for edges traversed along
+their direction and -1 for edges traversed against it. A minimum cycle basis is a basis of the cycle space over Q
+of minimum total weight.
+
+Two variations of a randomized (Monte-Carlo) algorithm are available. Both compute the cycle space over Z_p for a
+random prime p, and find in every iteration the shortest cycle which is not orthogonal to a support vector.
+
+- `mcb_sva_directed`: finds the shortest cycle by running Dijkstra on a graph with p levels per vertex. 
+  The function `mcb_sva_directed_fixed_prime` uses a prime provided by the caller.
+- `mcb_dir_sva_signed`: finds the shortest cycle by using for every pair of vertices a first shortest path and
+  a second shortest path with a different residue modulo p. The function takes a prime provided by the caller,
+  while `mcb_dir_sva_signed_monte_carlo` chooses random primes.
+
+The randomized versions take the acceptable error probability, the probability that the result is not a minimum
+cycle basis. If the error is not given it defaults to 3/8.
+
+The output is a sequence of cycles, each one a `std::list<std::pair<Edge, int>>` where the integer is the coefficient 
+of the edge, `+1` or `-1`. Both versions support multiple edges, anti-parallel edges and self-loops, and work on any
+Boost graph with a vertex index, for example `adjacency_list<vecS, vecS, directedS>`. All edge weights must be positive.
+The prime p is of the order of d^2, where d is the dimension of the cycle space, and p^2 must fit in the integer type
+used for the arithmetic. For the default 64-bit integer this limits d to roughly 30000.
+
+The function `is_directed_cycle_basis` (and `is_undirected_cycle_basis` for undirected graphs) from `verify.hpp`
+checks that a result is a cycle basis. It cannot check that it has minimum weight.
+
+Demo programs are included which read a graph in DIMACS format and compute a minimum cycle basis. The program
+`mcb-directed-dimacs` handles directed graphs, try `mcb-directed-dimacs --help`.
+
 
 ## Examples
 

@@ -74,77 +74,36 @@ inline std::size_t combinations_per_node(std::size_t dimension, std::size_t bloc
 }
 
 /**
- * The algorithm of Amaldi, Iuliano, Jurkiewicz, Mehlhorn and Rizzi for undirected graphs, with an optional certificate
- * of optimality like mcb_sva_signed_certified().
+ * The main loop of the algorithm of Amaldi, Iuliano, Jurkiewicz, Mehlhorn and Rizzi for undirected graphs, once the
+ * isometric cycles are known and sorted by weight, with an optional certificate of optimality like
+ * mcb_sva_signed_certified(). The sequential algorithm and the MPI algorithm have different ways to find the cycles.
+ *
+ * @param coordinates for every cycle the sorted numbers of its edges which are not in the spanning forest
+ * @param cycle_weights the weights of the cycles
+ * @param expand function (cycle number, std::set<Edge>&) which adds all the edges of a cycle to the set
  */
-template<class Graph, class WeightMap, class CycleOutputIterator, bool ParallelUsingTBB,
-        class CertificateOutputIterator = parmcb::detail::NoCertificate>
-typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_impl(const Graph &g,
-        const WeightMap &weight_map, CycleOutputIterator out, double error, std::uint64_t seed,
-        std::size_t block_size, std::size_t combinations,
-        CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
+template<class Graph, class WeightType, class CycleOutputIterator, bool ParallelUsingTBB, class Expand,
+        class CertificateOutputIterator>
+WeightType iso_bs_loop(const ForestIndex<Graph> &forest_index,
+        const std::vector<std::vector<std::uint32_t>> &coordinates, const std::vector<WeightType> &cycle_weights,
+        const Expand &expand, CycleOutputIterator out, double error, std::uint64_t seed, std::size_t block_size,
+        std::size_t combinations, CertificateOutputIterator certificate_out) {
     typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
-    typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
-    if (!(error > 0.0 && error < 1.0)) {
-        throw std::invalid_argument("error probability must be in (0,1)");
-    }
-
-    PARMCB_PHASE(phase_total, PHASE_TOTAL);
-    PARMCB_PHASE(phase_index, PHASE_INDEX);
-    ForestIndex<Graph> forest_index(g);
     const std::size_t csd = forest_index.cycle_space_dimension();
     std::vector<SpVecGF2<std::size_t>> support;
     support.reserve(csd);
     for (std::size_t k = 0; k < csd; k++) {
         support.emplace_back(k);
     }
-    PARMCB_PHASE_END(phase_index);
-
-    WeightType mcb_weight = WeightType();
-    if (csd == 0) {
-        return mcb_weight;
-    }
-
-    /*
-     * The isometric cycles, sorted by weight
-     */
-    PARMCB_PHASE(phase_setup, PHASE_SETUP);
-    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
-    std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
-    ISOCyclesBuilder<Graph, WeightMap, ParallelUsingTBB> cycles_builder;
-    cycles_builder(g, weight_map, trees, cycles);
-    std::stable_sort(cycles.begin(), cycles.end(), [](const auto &a, const auto &b) {
-        return a.weight() < b.weight();
-    });
-    PARMCB_COUNT(COUNTER_CANDIDATES, cycles.size());
-
-    /*
-     * Every cycle as its non-forest coordinates
-     */
-    std::vector<std::vector<std::uint32_t>> coordinates(cycles.size());
-    {
-        std::set<Edge> edges;
-        for (std::size_t j = 0; j < cycles.size(); j++) {
-            edges.clear();
-            expand_candidate_cycle<Graph, WeightMap>(g, trees, cycles[j], edges);
-            for (const Edge &e : edges) {
-                const std::size_t idx = forest_index(e);
-                if (idx < csd) {
-                    coordinates[j].push_back(static_cast<std::uint32_t>(idx));
-                }
-            }
-            std::sort(coordinates[j].begin(), coordinates[j].end());
-        }
-    }
-    PARMCB_PHASE_END(phase_setup);
 
     PARMCB_PHASE(phase_combinations, PHASE_COMBINATIONS);
-    const std::size_t blocks = (cycles.size() + block_size - 1) / block_size;
+    const std::size_t blocks = (coordinates.size() + block_size - 1) / block_size;
     const std::size_t k = combinations > 0 ? combinations : combinations_per_node(csd, blocks, error);
     CombinationTree tree(coordinates, csd, k, block_size, seed);
     PARMCB_PHASE_END(phase_combinations);
 
+    WeightType mcb_weight = WeightType();
     SupportVectorUpdater<std::vector<SpVecGF2<std::size_t>>, ParallelUsingTBB> updater(support);
     std::vector<std::uint64_t> dense(tree.words());
 
@@ -174,19 +133,87 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_impl(const
 
         PARMCB_PHASE(phase_output, PHASE_OUTPUT);
         std::set<Edge> edges;
-        expand_candidate_cycle<Graph, WeightMap>(g, trees, cycles[found], edges);
+        expand(found, edges);
         *out++ = std::list<Edge>(edges.begin(), edges.end());
         if (parmcb::detail::certificate_enabled<CertificateOutputIterator>::value) {
             std::set<Edge> signed_edges;
             convert_edges(support[i], std::inserter(signed_edges, signed_edges.end()), forest_index);
             *certificate_out++ = std::list<Edge>(signed_edges.begin(), signed_edges.end());
         }
-        mcb_weight += cycles[found].weight();
+        mcb_weight += cycle_weights[found];
         PARMCB_PHASE_END(phase_output);
         PARMCB_COUNT(COUNTER_ITERATIONS, 1);
         PARMCB_ITERATION();
     }
     return mcb_weight;
+}
+
+/**
+ * The algorithm with the optional certificate of optimality, see mcb_sva_signed_certified().
+ */
+template<class Graph, class WeightMap, class CycleOutputIterator, bool ParallelUsingTBB,
+        class CertificateOutputIterator = parmcb::detail::NoCertificate>
+typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_impl(const Graph &g,
+        const WeightMap &weight_map, CycleOutputIterator out, double error, std::uint64_t seed,
+        std::size_t block_size, std::size_t combinations,
+        CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
+    typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
+    typedef typename boost::property_traits<WeightMap>::value_type WeightType;
+
+    if (!(error > 0.0 && error < 1.0)) {
+        throw std::invalid_argument("error probability must be in (0,1)");
+    }
+
+    PARMCB_PHASE(phase_total, PHASE_TOTAL);
+    PARMCB_PHASE(phase_index, PHASE_INDEX);
+    ForestIndex<Graph> forest_index(g);
+    const std::size_t csd = forest_index.cycle_space_dimension();
+    PARMCB_PHASE_END(phase_index);
+
+    if (csd == 0) {
+        return WeightType();
+    }
+
+    /*
+     * The isometric cycles, sorted by weight
+     */
+    PARMCB_PHASE(phase_setup, PHASE_SETUP);
+    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
+    std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
+    ISOCyclesBuilder<Graph, WeightMap, ParallelUsingTBB> cycles_builder;
+    cycles_builder(g, weight_map, trees, cycles);
+    std::stable_sort(cycles.begin(), cycles.end(), [](const auto &a, const auto &b) {
+        return a.weight() < b.weight();
+    });
+    PARMCB_COUNT(COUNTER_CANDIDATES, cycles.size());
+
+    /*
+     * Every cycle as its non-forest coordinates
+     */
+    std::vector<std::vector<std::uint32_t>> coordinates(cycles.size());
+    std::vector<WeightType> cycle_weights(cycles.size());
+    {
+        std::set<Edge> edges;
+        for (std::size_t j = 0; j < cycles.size(); j++) {
+            edges.clear();
+            expand_candidate_cycle<Graph, WeightMap>(g, trees, cycles[j], edges);
+            for (const Edge &e : edges) {
+                const std::size_t idx = forest_index(e);
+                if (idx < csd) {
+                    coordinates[j].push_back(static_cast<std::uint32_t>(idx));
+                }
+            }
+            std::sort(coordinates[j].begin(), coordinates[j].end());
+            cycle_weights[j] = cycles[j].weight();
+        }
+    }
+    PARMCB_PHASE_END(phase_setup);
+
+    auto expand = [&](std::size_t j, std::set<Edge> &edges) {
+        expand_candidate_cycle<Graph, WeightMap>(g, trees, cycles[j], edges);
+    };
+    return iso_bs_loop<Graph, WeightType, CycleOutputIterator, ParallelUsingTBB>(forest_index, coordinates,
+            cycle_weights, expand, out, error, seed, block_size, combinations, certificate_out);
 }
 
 } // detail

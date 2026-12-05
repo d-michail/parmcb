@@ -221,6 +221,17 @@ deterministic: repeat with another seed if it rejects.
   is a search which went wrong and was noticed, and was repeated by a linear scan.
 * The demo `mcb-dimacs` has the option `--isobinarysearch` (with `--signed=false`), and `mcb-directed-dimacs` has
   `--isobinarysearch`. Both have `--error`, `--seed` and `--combinations`.
+* MPI versions are in `<parmcb/mpi/parmcb.hpp>`, and are called by all the processes with the same graph:
+  `mcb_sva_iso_binary_search_mpi`, `mcb_sva_iso_binary_search_certified_mpi` and
+  `mcb_sva_directed_iso_binary_search_mpi`, with `_tbb_` versions which also use the threads of every process. The
+  cycles (and the certificate) are output at the process of rank 0, and all the processes return the weight. The
+  shortest path trees are divided among the processes in blocks of consecutive vertices, and the processes share the
+  table of the first vertex of all the shortest paths, which is `n^2` numbers per process. The graph must be small
+  enough for this. The process of rank 0 does the rest of the undirected algorithm, as the search itself takes
+  milliseconds. The directed runs, which are independent, are divided among all the processes. With the same seed the
+  result is exactly the one of the sequential algorithm, whatever the number of processes, and the seed of the
+  process of rank 0 is the one which is used. The demos are `mcb-dimacs-mpi` with the same options and
+  `mcb-directed-dimacs-mpi`.
 
 ## Certificates of optimality
 

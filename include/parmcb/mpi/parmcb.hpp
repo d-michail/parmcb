@@ -10,3 +10,5 @@
 #endif
 
 #include <parmcb/mpi/parmcb_sva_trees.hpp>
+#include <parmcb/mpi/parmcb_sva_iso_bs.hpp>
+#include <parmcb/mpi/parmcb_sva_directed_iso_bs.hpp>

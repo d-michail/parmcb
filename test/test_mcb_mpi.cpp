@@ -49,6 +49,11 @@ namespace {
 
 int failures = 0;
 
+void fail_without_rank(const std::string &what) {
+    failures++;
+    std::cerr << "FAILED: " << what << std::endl;
+}
+
 void fail(const mpi::communicator &world, const std::string &what) {
     failures++;
     if (world.rank() == 0)
@@ -100,7 +105,17 @@ double run_horton_tbb(const Graph &g, const property_map<Graph, edge_weight_t>::
     return parmcb::mcb_sva_horton_trees_tbb_mpi(g, w, out, world);
 }
 
-const Entry algorithms[] = { { "signed graph", run_signed }, { "fvs trees", run_fvs }, { "fvs trees tbb", run_fvs_tbb }, {
+double run_iso_bs(const Graph &g, const property_map<Graph, edge_weight_t>::type &w,
+        std::back_insert_iterator<std::vector<Cycle>> out, mpi::communicator &world) {
+    return parmcb::mcb_sva_iso_binary_search_mpi(g, w, out, world, 1e-9, 12345);
+}
+double run_iso_bs_tbb(const Graph &g, const property_map<Graph, edge_weight_t>::type &w,
+        std::back_insert_iterator<std::vector<Cycle>> out, mpi::communicator &world) {
+    return parmcb::mcb_sva_iso_binary_search_tbb_mpi(g, w, out, world, 1e-9, 12345);
+}
+
+const Entry algorithms[] = { { "iso binary search", run_iso_bs }, { "iso binary search tbb", run_iso_bs_tbb },
+        { "signed graph", run_signed }, { "fvs trees", run_fvs }, { "fvs trees tbb", run_fvs_tbb }, {
         "iso trees", run_iso }, { "iso trees tbb", run_iso_tbb }, { "horton trees", run_horton }, {
         "horton trees tbb", run_horton_tbb } };
 
@@ -130,6 +145,10 @@ const CertifiedEntry certified_algorithms[] = {
             mpi::communicator &world) { return parmcb::mcb_sva_iso_trees_certified_mpi(g, w, o, c, world); } },
     { "horton trees tbb", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
             mpi::communicator &world) { return parmcb::mcb_sva_horton_trees_tbb_certified_mpi(g, w, o, c, world); } },
+    { "iso binary search", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_iso_binary_search_certified_mpi(g, w, o, c, world, 1e-9, 12345); } },
+    { "iso binary search tbb", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_iso_binary_search_tbb_certified_mpi(g, w, o, c, world, 1e-9, 12345); } },
 };
 
 /*
@@ -180,6 +199,132 @@ void check_graph(mpi::communicator &world, Graph &g, double expected, const std:
     }
 }
 
+/* all the processes return the same weight */
+void check_same_weight(mpi::communicator &world, double w, const std::string &what) {
+    double smallest = 0.0, largest = 0.0;
+    mpi::all_reduce(world, w, smallest, mpi::minimum<double>());
+    mpi::all_reduce(world, w, largest, mpi::maximum<double>());
+    if (smallest != largest)
+        fail(world, what + ": the processes return different weights");
+}
+
+/*
+ * The binary search algorithm finds the same cycles with the processes of MPI as the sequential algorithm does with
+ * the same seed, whatever the number of processes, also when there are more processes than vertices.
+ */
+void check_binary_search_like_sequential(mpi::communicator &world, Graph &g, const std::string &description) {
+    auto weight = get(edge_weight, g);
+    for (int threads = 0; threads < 2; threads++) {
+        for (std::uint64_t seed : { 1, 99 }) {
+            std::vector<Cycle> cycles;
+            // the processes have different seeds, and the one of rank 0 is used
+            const std::uint64_t my_seed = seed + static_cast<std::uint64_t>(world.rank());
+            const double w = threads ? parmcb::mcb_sva_iso_binary_search_tbb_mpi(g, weight, std::back_inserter(cycles), world, 1e-6, my_seed)
+                    : parmcb::mcb_sva_iso_binary_search_mpi(g, weight, std::back_inserter(cycles), world, 1e-6, my_seed);
+            world.barrier();
+            check_same_weight(world, w, description + ", binary search");
+            if (world.rank() != 0) {
+                if (!cycles.empty())
+                    fail(world, description + ": output on a process which is not the root");
+                continue;
+            }
+            std::vector<Cycle> sequential;
+            const double expected = parmcb::mcb_sva_iso_binary_search(g, weight, std::back_inserter(sequential), 1e-6, seed);
+            const std::string what = description + ", binary search" + (threads ? " tbb" : "") + ", "
+                    + std::to_string(world.size()) + " processes, seed " + std::to_string(seed);
+            if (w != expected)
+                fail(world, what + ": weight " + std::to_string(w) + " instead of " + std::to_string(expected));
+            if (cycles != sequential)
+                fail(world, what + ": cycles differ from the ones of the sequential algorithm");
+        }
+    }
+}
+
+/*
+ * The runs of the directed algorithm do not differ in weight except with a very small probability, so the choice of
+ * the result among the ones of the processes is tested with results which are made up.
+ */
+void check_choice_of_the_run() {
+    typedef std::vector<std::uint64_t> R;
+    const std::size_t none = static_cast<std::size_t>(-1);
+    auto choose = [](const std::vector<R> &packed, const std::vector<double> &weights) {
+        return parmcb::detail::choose_best_run_result(packed, weights);
+    };
+    auto expect = [](std::size_t got, std::size_t wanted, const char *what) {
+        if (got != wanted)
+            fail_without_rank(std::string("choice of the run: ") + what);
+    };
+    // the lightest
+    expect(choose({ R { 1, 0, 5 }, R { 1, 1, 6 }, R { 1, 2, 7 } }, { 9.0, 7.0, 8.0 }), 1, "the lightest wins");
+    expect(choose({ R { 1, 0, 5 }, R { 1, 1, 6 }, R { 1, 2, 7 } }, { 7.0, 9.0, 8.0 }), 0, "the lightest wins, first");
+    expect(choose({ R { 1, 0, 5 }, R { 1, 1, 6 }, R { 1, 2, 7 } }, { 8.0, 9.0, 7.0 }), 2, "the lightest wins, last");
+    // the same weight: the first run, whatever the process
+    expect(choose({ R { 1, 4, 5 }, R { 1, 1, 6 }, R { 1, 2, 7 } }, { 7.0, 7.0, 7.0 }), 1, "the first run wins a tie");
+    expect(choose({ R { 1, 3, 5 }, R { 1, 5, 6 }, R { 1, 0, 7 } }, { 7.0, 7.0, 7.0 }), 2, "the first run wins a tie, last");
+    expect(choose({ R { 1, 3, 5 }, R { 1, 1, 6 }, R { 1, 0, 7 } }, { 7.0, 8.0, 9.0 }), 0, "weight before the run number");
+    // processes without a run
+    expect(choose({ R { 1, 0, 5 }, R { 0, 0 }, R { 0, 0 } }, { 7.0, 0.0, 0.0 }), 0, "processes without a run");
+    expect(choose({ R { 0, 0 }, R { 1, 1, 6 }, R { 0, 0 } }, { 0.0, 7.0, 0.0 }), 1, "only the second process has a run");
+    expect(choose({ R { 0, 0 }, R { 0, 0 } }, { 0.0, 0.0 }), none, "no run");
+    // a failed run, also if the others are fine and lighter
+    expect(choose({ R { 1, 0, 5 }, R { 2, 0 } }, { 1.0, 0.0 }), none, "a failed run");
+    expect(choose({ R { 2, 0 }, R { 1, 1, 6 } }, { 0.0, 1.0 }), none, "a failed run, first");
+}
+
+typedef adjacency_list<vecS, vecS, directedS, no_property, property<edge_weight_t, double>> DiGraph;
+typedef graph_traits<DiGraph>::edge_descriptor DiEdge;
+typedef std::list<std::pair<DiEdge, int>> DiCycle;
+
+/*
+ * The directed binary search algorithm with the processes of MPI: the weight is the one of the oracle, the output is
+ * a directed cycle basis, and it is the same as the one of the sequential algorithm with the same seed. With a large
+ * error probability there is a single run, which is done by one process, and the others have none.
+ */
+void check_directed(mpi::communicator &world, std::size_t n, const std::vector<oracle::EdgeSpec> &specs,
+        const std::string &description) {
+    DiGraph g(n);
+    for (const auto &e : specs)
+        add_edge(e.s, e.t, e.w, g);
+    auto weight = get(edge_weight, g);
+    const double minimum = oracle::minimum_cycle_basis_weight(n, specs);
+    for (int threads = 0; threads < 2; threads++) {
+        for (double error : { 1e-9, 0.5 }) {
+            const std::uint64_t seed = 7;
+            std::vector<DiCycle> cycles;
+            // the processes have different seeds, and the one of rank 0 is used
+            const std::uint64_t my_seed = seed + static_cast<std::uint64_t>(world.rank());
+            const double w = threads ? parmcb::mcb_sva_directed_iso_binary_search_tbb_mpi(g, weight, std::back_inserter(cycles), world, error, my_seed)
+                    : parmcb::mcb_sva_directed_iso_binary_search_mpi(g, weight, std::back_inserter(cycles), world, error, my_seed);
+            world.barrier();
+            check_same_weight(world, w, description + ", directed binary search");
+            if (world.rank() != 0) {
+                if (!cycles.empty())
+                    fail(world, description + ": output on a process which is not the root");
+                continue;
+            }
+            const std::string what = description + ", directed binary search" + (threads ? " tbb" : "") + ", error "
+                    + std::to_string(error) + ", " + std::to_string(world.size()) + " processes";
+            std::vector<DiCycle> sequential;
+            const double expected = parmcb::mcb_sva_directed_iso_binary_search(g, weight, std::back_inserter(sequential), error, seed);
+            if (w != expected)
+                fail(world, what + ": weight " + std::to_string(w) + " instead of " + std::to_string(expected));
+            if (cycles != sequential)
+                fail(world, what + ": cycles differ from the ones of the sequential algorithm");
+            if (!parmcb::is_directed_cycle_basis(g, cycles))
+                fail(world, what + ": not a directed cycle basis");
+            double sum = 0.0;
+            for (const auto &c : cycles)
+                for (const auto &e : c)
+                    sum += std::abs(e.second) * get(edge_weight, g, e.first);
+            if (std::fabs(sum - w) > 1e-9 * std::max(1.0, w))
+                fail(world, what + ": reported weight differs from the weight of the cycles");
+            // with the large error the basis may not be minimum, but never lighter than the minimum
+            if (error < 0.1 ? std::fabs(w - minimum) > 1e-9 * std::max(1.0, minimum) : w < minimum - 1e-9)
+                fail(world, what + ": weight " + std::to_string(w) + " and the minimum is " + std::to_string(minimum));
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -212,6 +357,45 @@ int main(int argc, char *argv[]) {
             check_graph(world, g, expected,
                     "graph " + std::to_string(it) + " with " + std::to_string(n) + " vertices, max weight "
                             + std::to_string(max_weight));
+        }
+    }
+
+    check_choice_of_the_run();
+
+    // the binary search algorithm gives the same cycles as the sequential one: small graphs, with fewer vertices than
+    // processes for some numbers of them, larger graphs, and graphs which are not connected
+    for (int max_weight : { 1, 4 }) {
+        std::mt19937 rng(3000 + max_weight);
+        for (int it = 0; it < 12; it++) {
+            const std::size_t n = 3 + rng() % 8;
+            auto specs = oracle::random_edges(rng, n, n + rng() % 8, true, max_weight);
+            Graph g = build(specs, n);
+            check_binary_search_like_sequential(world, g, "small graph " + std::to_string(it));
+        }
+        for (int it = 0; it < 3; it++) {
+            const std::size_t n = 80 + rng() % 120;
+            auto specs = oracle::random_edges(rng, n, 2 * n + rng() % n, true, max_weight);
+            Graph g = build(specs, n);
+            check_binary_search_like_sequential(world, g, "graph with " + std::to_string(n) + " vertices");
+        }
+    }
+    {
+        // two triangles and an isolated vertex, and a vertex of degree one on a cycle
+        std::vector<oracle::EdgeSpec> specs = { { 0, 1, 1.0 }, { 1, 2, 2.0 }, { 2, 0, 1.0 }, { 3, 4, 1.0 },
+                { 4, 5, 1.0 }, { 5, 3, 3.0 }, { 6, 0, 1.0 } };
+        Graph g = build(specs, 8);
+        check_graph(world, g, 9.0, "disconnected graph");
+        check_binary_search_like_sequential(world, g, "disconnected graph");
+    }
+
+    // directed graphs, with loops, parallel and antiparallel edges, against the oracle
+    for (int max_weight : { 2, 6 }) {
+        std::mt19937 rng(4000 + max_weight);
+        for (int it = 0; it < 12; it++) {
+            const std::size_t n = 3 + rng() % 5;
+            auto specs = oracle::random_edges(rng, n, n + rng() % 8, it % 3 == 0, max_weight);
+            check_directed(world, n, specs, "directed graph " + std::to_string(it) + " max weight "
+                    + std::to_string(max_weight));
         }
     }
 

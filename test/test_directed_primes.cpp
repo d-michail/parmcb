@@ -16,6 +16,7 @@
 #include <boost/multiprecision/miller_rabin.hpp>
 #include <boost/property_map/property_map.hpp>
 
+#include <parmcb/parmcb_approx_sva_directed.hpp>
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
 #include <parmcb/verify.hpp>
@@ -194,6 +195,97 @@ TEST_CASE("value bits of the integer types") {
     CHECK(value_bits<BoostInt128>() >= 127);
     CHECK(value_bits<BoostInt128>() <= 128);
     CHECK(value_bits<boost::multiprecision::cpp_int>() > 128);
+}
+
+/* the largest prime which is at most the bound */
+static std::uint64_t prime_at_most(std::uint64_t bound) {
+    while (!trial_division(bound))
+        bound--;
+    return bound;
+}
+
+TEST_CASE("a prime of an unsigned type gives the same cycles as the prime of the signed type of the same size") {
+    // an unsigned prime used to make every prime look unlucky, as the arithmetic needs a signed type
+    std::mt19937 rng(91);
+    // the largest primes whose square fits in 32 and in 64 bits with a sign
+    const std::uint32_t prime32 = static_cast<std::uint32_t>(prime_at_most(46340));
+    const std::uint64_t prime64 = prime_at_most(3037000499ULL);
+    for (int iteration = 0; iteration < 25; iteration++) {
+        const std::size_t n = 4 + rng() % 8;
+        auto edges = oracle::random_edges(rng, n, n + 3 + rng() % 8, false, 4);
+        DiGraph g(n);
+        for (const auto &e : edges)
+            add_edge(e.s, e.t, e.w, g);
+        auto weight = get(edge_weight, g);
+
+        std::vector<DiCycle> expected, a, b, c, d, e, f, h, expected_paths, expected_paths_tbb;
+        const double w = parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(expected), std::int64_t(1000000007));
+        // the first and second paths algorithm finds other cycles of the same weight
+        CHECK(parmcb::mcb_dir_sva_signed(g, weight, std::int64_t(1000000007), std::back_inserter(expected_paths)) == w);
+        CHECK(parmcb::mcb_dir_sva_signed_tbb(g, weight, std::int64_t(40009), std::back_inserter(expected_paths_tbb)) == w);
+        CHECK(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(a), std::uint64_t(1000000007)) == w);
+        CHECK(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(b), std::uint32_t(40009)) == w);
+        CHECK(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(c), prime64) == w);
+        CHECK(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(d), prime32) == w);
+        CHECK(parmcb::mcb_dir_sva_signed(g, weight, std::uint64_t(1000000007), std::back_inserter(e)) == w);
+        CHECK(parmcb::mcb_sva_directed_fixed_prime_tbb(g, weight, std::back_inserter(f), std::uint64_t(1000000007)) == w);
+        CHECK(parmcb::mcb_dir_sva_signed_tbb(g, weight, std::uint32_t(40009), std::back_inserter(h)) == w);
+        // the cycles are the same ones, not only the weight
+        CHECK(a == expected);
+        CHECK(b == expected);
+        CHECK(c == expected);
+        CHECK(d == expected);
+        CHECK(e == expected_paths);
+        CHECK(f == expected);
+        CHECK(h == expected_paths_tbb);
+        CHECK(parmcb::is_directed_cycle_basis(g, a));
+
+        // the randomized algorithm with an unsigned type for the arithmetic gives the same result as with the signed one
+        std::vector<DiCycle> signed_run, unsigned_run, unsigned_run32;
+        const double ws = parmcb::mcb_sva_directed<DiGraph, decltype(weight), std::back_insert_iterator<std::vector<DiCycle>>,
+                std::int64_t>(g, weight, std::back_inserter(signed_run), 1e-6, 5);
+        const double wu = parmcb::mcb_sva_directed<DiGraph, decltype(weight), std::back_insert_iterator<std::vector<DiCycle>>,
+                std::uint64_t>(g, weight, std::back_inserter(unsigned_run), 1e-6, 5);
+        const double wu32 = parmcb::mcb_sva_directed<DiGraph, decltype(weight), std::back_insert_iterator<std::vector<DiCycle>>,
+                std::uint32_t>(g, weight, std::back_inserter(unsigned_run32), 1e-6, 5);
+        CHECK(ws == wu);
+        CHECK(ws == wu32);
+        CHECK(signed_run == unsigned_run);
+        CHECK(signed_run == unsigned_run32);
+
+        // and the approximation with a prime
+        std::vector<DiCycle> approx_signed, approx_unsigned;
+        const double as = parmcb::approx_mcb_sva_directed_fixed_prime(g, weight, 2, std::back_inserter(approx_signed), std::int64_t(1000000007));
+        const double au = parmcb::approx_mcb_sva_directed_fixed_prime(g, weight, 2, std::back_inserter(approx_unsigned), std::uint64_t(1000000007));
+        CHECK(as == au);
+        CHECK(approx_signed == approx_unsigned);
+    }
+}
+
+TEST_CASE("a prime of an unsigned type is validated as the one of the signed type of the same size") {
+    DiGraph g(3);
+    add_edge(0, 1, 1.0, g);
+    add_edge(1, 2, 1.0, g);
+    add_edge(2, 0, 1.0, g);
+    std::vector<DiCycle> cycles;
+    auto weight = get(edge_weight, g);
+    // not a prime
+    CHECK_THROWS_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint64_t(15)), std::invalid_argument);
+    CHECK_THROWS_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint32_t(1)), std::invalid_argument);
+    // a prime whose square does not fit in the signed type, which the unsigned type of the same size could hold
+    CHECK_THROWS_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint64_t(4294967291ULL)), std::invalid_argument);
+    CHECK_THROWS_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint32_t(65521)), std::invalid_argument);
+    CHECK_THROWS_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint64_t(18446744073709551557ULL)), std::invalid_argument);
+    // and the message tells that the prime is too large, also when it does not fit in the signed type at all
+    CHECK_THROWS_WITH_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint64_t(18446744073709551557ULL)),
+            "p is too large, its square must fit in the integer type used for modular arithmetic", std::invalid_argument);
+    CHECK_THROWS_WITH_AS(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint32_t(4294967291U)),
+            "p is too large, its square must fit in the integer type used for modular arithmetic", std::invalid_argument);
+    CHECK_THROWS_AS(parmcb::mcb_dir_sva_signed(g, weight, std::uint64_t(4294967291ULL), std::back_inserter(cycles)), std::invalid_argument);
+    CHECK_THROWS_AS(parmcb::approx_mcb_sva_directed_fixed_prime(g, weight, 2, std::back_inserter(cycles), std::uint64_t(4294967291ULL)), std::invalid_argument);
+    CHECK(cycles.empty());
+    CHECK_NOTHROW(parmcb::mcb_sva_directed_fixed_prime(g, weight, std::back_inserter(cycles), std::uint8_t(7)));
+    CHECK(cycles.size() == 1);
 }
 
 TEST_CASE("the algorithms reject a prime which is not valid") {

@@ -363,7 +363,9 @@ variables, which are added to the counters once when the search ends.
 
 ## Examples
 
-See [examples/README](examples/README.md) for a few basic examples to get you started.
+See [examples/README](examples/README.md) for complete programs which show the sequential, parallel (TBB), unweighted,
+directed, approximation, randomized, certified, MPI and profiling algorithms, and how to read a graph from a file. They
+are built and run by `ctest` with the rest of the library (`-DPARMCB_BUILD_EXAMPLES=OFF` turns them off).
 
 ## Develop
 

@@ -211,6 +211,53 @@ if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
     endforeach(nprocs)
 endif()
 
+# Examples, small programs which show how to use the library. They run as tests, so that they are always correct.
+option(PARMCB_BUILD_EXAMPLES "Build and test the examples" ON)
+if(PARMCB_BUILD_EXAMPLES)
+    set(EXAMPLES sequential parallel_tbb unweighted directed approximation binary_search certificate read_dimacs)
+    foreach(example ${EXAMPLES})
+        add_executable(example_${example} ${PROJECT_SOURCE_DIR}/examples/${example}.cpp)
+        target_include_directories(example_${example} PUBLIC ${PROJECT_SOURCE_DIR}/include)
+        target_include_directories(example_${example} PUBLIC ${Boost_INCLUDE_DIRS})
+        target_link_libraries(example_${example} Boost::timer)
+        target_include_directories(example_${example} PUBLIC ${TBB_INCLUDE_DIRS})
+        target_compile_definitions(example_${example} PUBLIC ${TBB_DEFINITIONS})
+        target_link_libraries(example_${example} ${TBB_LIBRARIES})
+        add_test(NAME example_${example} COMMAND example_${example})
+    endforeach(example)
+    # the example which reads a file runs from the folder of the examples, where the file is
+    set_tests_properties(example_read_dimacs PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/examples)
+
+    if(PARMCB_PROFILING)
+        add_executable(example_profiling ${PROJECT_SOURCE_DIR}/examples/profiling.cpp)
+        target_include_directories(example_profiling PUBLIC ${PROJECT_SOURCE_DIR}/include)
+        target_include_directories(example_profiling PUBLIC ${Boost_INCLUDE_DIRS})
+        target_link_libraries(example_profiling Boost::timer)
+        target_include_directories(example_profiling PUBLIC ${TBB_INCLUDE_DIRS})
+        target_compile_definitions(example_profiling PUBLIC ${TBB_DEFINITIONS})
+        target_link_libraries(example_profiling ${TBB_LIBRARIES})
+        add_test(NAME example_profiling COMMAND example_profiling ${PROJECT_BINARY_DIR}/example_profile.json)
+    endif()
+
+    if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
+        add_executable(example_mpi ${PROJECT_SOURCE_DIR}/examples/mpi.cpp)
+        target_include_directories(example_mpi PUBLIC ${PROJECT_SOURCE_DIR}/include)
+        target_include_directories(example_mpi PUBLIC ${Boost_INCLUDE_DIRS})
+        target_link_libraries(example_mpi Boost::timer Boost::thread Boost::mpi)
+        target_include_directories(example_mpi PUBLIC ${TBB_INCLUDE_DIRS})
+        target_compile_definitions(example_mpi PUBLIC ${TBB_DEFINITIONS})
+        target_link_libraries(example_mpi ${TBB_LIBRARIES})
+        target_include_directories(example_mpi PUBLIC ${MPI_C_INCLUDE_PATH})
+        target_link_libraries(example_mpi MPI::MPI_CXX)
+        add_test(NAME example_mpi
+                COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                        $<TARGET_FILE:example_mpi> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(example_mpi PROPERTIES
+                ENVIRONMENT "OMPI_MCA_rmaps_base_oversubscribe=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1"
+                TIMEOUT 300)
+    endif()
+endif()
+
 if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
    set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs" "mcb-dimacs-mpi" "mcb-directed-dimacs-mpi")
 else()

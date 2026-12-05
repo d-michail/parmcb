@@ -76,7 +76,8 @@ typename boost::property_traits<WeightMap>::value_type approx_mcb_sva_directed(c
 template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
 typename boost::property_traits<WeightMap>::value_type approx_mcb_sva_directed_fixed_prime(const Graph &g,
         const WeightMap &weight_map, std::size_t k, CycleOutputIterator out, const P &p) {
-    detail::validate_prime(p);
+    // an unsigned prime is checked as the signed type of the same size, which is the one used for the arithmetic
+    detail::validate_prime(detail::ArithmeticPrime<P>::convert(p));
     detail::DirectedApproxSpannerAlgorithm<Graph, WeightMap, false> algo(g, weight_map, k);
     return algo.run([&](const typename decltype(algo)::SpannerGraph &spanner, const auto &spanner_weights, auto spanner_out) {
         return mcb_sva_directed_fixed_prime<typename decltype(algo)::SpannerGraph,
@@ -107,7 +108,8 @@ typename boost::property_traits<WeightMap>::value_type approx_mcb_dir_sva_signed
 template<class Graph, class WeightMap, class CycleOutputIterator, class P = parmcb::ptype>
 typename boost::property_traits<WeightMap>::value_type approx_mcb_dir_sva_signed(const Graph &g,
         const WeightMap &weight_map, std::size_t k, const P &p, CycleOutputIterator out) {
-    detail::validate_prime(p);
+    // an unsigned prime is checked as the signed type of the same size, which is the one used for the arithmetic
+    detail::validate_prime(detail::ArithmeticPrime<P>::convert(p));
     detail::DirectedApproxSpannerAlgorithm<Graph, WeightMap, false> algo(g, weight_map, k);
     return algo.run([&](const typename decltype(algo)::SpannerGraph &spanner, const auto &spanner_weights, auto spanner_out) {
         return mcb_dir_sva_signed<typename decltype(algo)::SpannerGraph,
@@ -139,7 +141,8 @@ typename boost::property_traits<WeightMap>::value_type approx_mcb_sva_directed_t
 template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
 typename boost::property_traits<WeightMap>::value_type approx_mcb_sva_directed_fixed_prime_tbb(const Graph &g,
         const WeightMap &weight_map, std::size_t k, CycleOutputIterator out, const P &p) {
-    detail::validate_prime(p);
+    // an unsigned prime is checked as the signed type of the same size, which is the one used for the arithmetic
+    detail::validate_prime(detail::ArithmeticPrime<P>::convert(p));
     detail::DirectedApproxSpannerAlgorithm<Graph, WeightMap, true> algo(g, weight_map, k);
     return algo.run([&](const typename decltype(algo)::SpannerGraph &spanner, const auto &spanner_weights, auto spanner_out) {
         return mcb_sva_directed_fixed_prime_tbb<typename decltype(algo)::SpannerGraph,
@@ -170,7 +173,8 @@ typename boost::property_traits<WeightMap>::value_type approx_mcb_dir_sva_signed
 template<class Graph, class WeightMap, class CycleOutputIterator, class P = parmcb::ptype>
 typename boost::property_traits<WeightMap>::value_type approx_mcb_dir_sva_signed_tbb(const Graph &g,
         const WeightMap &weight_map, std::size_t k, const P &p, CycleOutputIterator out) {
-    detail::validate_prime(p);
+    // an unsigned prime is checked as the signed type of the same size, which is the one used for the arithmetic
+    detail::validate_prime(detail::ArithmeticPrime<P>::convert(p));
     detail::DirectedApproxSpannerAlgorithm<Graph, WeightMap, true> algo(g, weight_map, k);
     return algo.run([&](const typename decltype(algo)::SpannerGraph &spanner, const auto &spanner_weights, auto spanner_out) {
         return mcb_dir_sva_signed_tbb<typename decltype(algo)::SpannerGraph,

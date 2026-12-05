@@ -12,6 +12,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 
 #include <boost/multiprecision/cpp_int.hpp>
 #include <boost/random/uniform_int_distribution.hpp>
@@ -186,6 +187,35 @@ P random_prime(std::size_t d, Random &random) {
         }
     }
 }
+
+/**
+ * The integer type for the arithmetic modulo a prime of the type P, and the conversion of the prime to it. The
+ * arithmetic (the inverse with the extended Euclidean algorithm, and the normalization of the values) needs a signed
+ * type: with an unsigned one every prime looks unlucky, and the results are wrong. A prime of an unsigned type is
+ * therefore used with the signed type of the same size, which is the same as long as it fits in it, and it is
+ * rejected when it does not. Other types stay the same.
+ */
+template<class P, bool unsigned_integer = std::is_integral<P>::value && std::is_unsigned<P>::value
+        && !std::is_same<P, bool>::value>
+struct ArithmeticPrime {
+    typedef P type;
+
+    static const P& convert(const P &p) {
+        return p;
+    }
+};
+
+template<class P>
+struct ArithmeticPrime<P, true> {
+    typedef typename std::make_signed<P>::type type;
+
+    static type convert(const P &p) {
+        if (p > static_cast<P>((std::numeric_limits<type>::max)())) {
+            throw std::invalid_argument("p is too large, its square must fit in the integer type used for modular arithmetic");
+        }
+        return static_cast<type>(p);
+    }
+};
 
 /**
  * Check a prime number provided by the user. A number which is not prime makes the algorithm silently compute wrong

@@ -111,8 +111,19 @@ cycle basis. If the error is not given it defaults to 3/8.
 The output is a sequence of cycles, each one a `std::list<std::pair<Edge, int>>` where the integer is the coefficient 
 of the edge, `+1` or `-1`. Both versions support multiple edges, anti-parallel edges and self-loops, and work on any
 Boost graph with a vertex index, for example `adjacency_list<vecS, vecS, directedS>`. All edge weights must be positive.
-The prime p is of the order of d^2, where d is the dimension of the cycle space, and p^2 must fit in the integer type
-used for the arithmetic. For the default 64-bit integer this limits d to roughly 30000.
+The arithmetic is modulo a prime p, which is chosen at random from a range of size about 128 d^2 log d, where d is the
+dimension of the cycle space. This is what the bound on the error probability needs, and p^2 must fit in the integer
+type used. The default 64-bit type is enough for d up to 2046. For larger cycle spaces the algorithms with a random
+prime (`mcb_sva_directed` and `mcb_dir_sva_signed_monte_carlo`, with their `_tbb` variants) switch to 128-bit integers
+on their own, which keeps the error probability, up to d around 67 million. The result does not depend on the integer
+type, and the 128-bit type costs less than about 10% in time. It is a native type on GCC and Clang, and a type of
+Boost.Multiprecision otherwise, e.g. on MSVC, which is slower. Define `PARMCB_NO_NATIVE_INT128` to select the latter
+on any compiler.
+
+A prime provided by the caller is checked: it must be prime, and its square must fit in the integer type used, with
+at most 2^62 for the level graph algorithm. Otherwise `std::invalid_argument` is thrown. Previously a number which was
+not prime silently gave wrong results. Functions which take a prime and an integer type can use any built-in integer
+type, the 128-bit types, or `boost::multiprecision::cpp_int` for the first and second paths algorithm.
 
 The function `is_directed_cycle_basis` (and `is_undirected_cycle_basis` for undirected graphs) from `verify.hpp`
 checks that a result is a cycle basis. It cannot check that it has minimum weight.

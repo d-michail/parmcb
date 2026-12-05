@@ -26,6 +26,7 @@
 #include <parmcb/detail/dir_cycles_dijkstra.hpp>
 #include <parmcb/detail/directed_level_dijkstra.hpp>
 #include <parmcb/detail/directed_search.hpp>
+#include <parmcb/detail/prime.hpp>
 #include <parmcb/spvecfp.hpp>
 
 /**
@@ -59,48 +60,6 @@ P mod_pow(P base, P exp, const P &p) {
         exp /= 2;
     }
     return result;
-}
-
-template<class P>
-bool is_prime_trial_division(const P &p) {
-    if (p < 2)
-        return false;
-    if (p % 2 == 0)
-        return p == 2;
-    for (P t = 3; t * t <= p; t += 2) {
-        if (p % t == 0)
-            return false;
-    }
-    return true;
-}
-
-/**
- * Pick a random prime p >= d^2 following the choice of the original algorithm: the probability
- * that a random prime of this size is bad for a fixed set of d x d determinants is small.
- * The prime is restricted so that p^2 fits in P.
- */
-template<class P, class Random>
-P random_prime(std::size_t d, Random &random) {
-    const P max_p = static_cast<P>(std::sqrt(static_cast<long double>((std::numeric_limits<P>::max)()))) - 1;
-    const P d2 = static_cast<P>(d) * static_cast<P>(d);
-    if (d2 + 1000 >= max_p) {
-        throw std::invalid_argument("graph too large for the integer type used for modular arithmetic");
-    }
-
-    const double logd = std::floor(std::log2(static_cast<double>(d + 1)));
-    const double loglogd = std::floor(std::log2(logd + 1));
-    P range = static_cast<P>(1) << static_cast<int>(7 + 2 * logd + loglogd);
-    if (d2 + range > max_p) {
-        range = max_p - d2;
-    }
-
-    std::uniform_int_distribution<P> dist(0, range - 1);
-    while (true) {
-        const P p = d2 + dist(random);
-        if (p > 1 && is_prime_trial_division<P>(p)) {
-            return p;
-        }
-    }
 }
 
 /**
@@ -257,6 +216,8 @@ std::vector<typename boost::property_traits<WeightMap>::value_type> checked_weig
 template<class Kernel, class Graph, class WeightMap, class CycleOutputIterator, class P>
 typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(const Graph &g,
         const WeightMap &weight_map, CycleOutputIterator out, const P &p) {
+    validate_prime(p);
+
     DirectedIndex<Graph> index(g);
     auto weights = checked_weights(index, weight_map);
 
@@ -270,23 +231,17 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(
     return run.weight;
 }
 
-template<class Kernel, class Graph, class WeightMap, class CycleOutputIterator, class P>
-typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(const Graph &g,
-        const WeightMap &weight_map, CycleOutputIterator out, double error, std::uint64_t seed) {
+/**
+ * The repetitions of the randomized algorithm with the integer type P used for the modular arithmetic.
+ */
+template<class Kernel, class Graph, class WeightMap, class P>
+DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost::property_traits<WeightMap>::value_type> mcb_directed_monte_carlo_with(
+        const DirectedIndex<Graph> &index, const std::vector<typename boost::property_traits<WeightMap>::value_type> &weights,
+        double error, std::uint64_t seed) {
     typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
     typedef typename boost::property_traits<WeightMap>::value_type W;
 
-    if (!(error > 0.0 && error < 1.0)) {
-        throw std::invalid_argument("error probability must be in (0,1)");
-    }
-
-    DirectedIndex<Graph> index(g);
     const std::size_t d = index.cycle_space_dimension();
-    auto weights = checked_weights(index, weight_map);
-    if (d == 0) {
-        return W();
-    }
-
     const int times = static_cast<int>(std::ceil(std::log(error) / std::log(0.375)));
     std::mt19937_64 random(seed);
 
@@ -310,6 +265,33 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(
             best = std::move(run);
         }
     }
+    return best;
+}
+
+template<class Kernel, class Graph, class WeightMap, class CycleOutputIterator, class P>
+typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(const Graph &g,
+        const WeightMap &weight_map, CycleOutputIterator out, double error, std::uint64_t seed) {
+    typedef typename boost::property_traits<WeightMap>::value_type W;
+
+    if (!(error > 0.0 && error < 1.0)) {
+        throw std::invalid_argument("error probability must be in (0,1)");
+    }
+
+    DirectedIndex<Graph> index(g);
+    const std::size_t d = index.cycle_space_dimension();
+    auto weights = checked_weights(index, weight_map);
+    if (d == 0) {
+        return W();
+    }
+
+    /*
+     * The error probability holds for primes chosen from a range which grows with the cycle space. If it fits
+     * in the requested integer type use that type, which is the fastest. Otherwise compute with 128-bit
+     * integers. The prime chosen is the same in both cases, hence also the result.
+     */
+    auto best = desired_prime_range_fits<P>(d) ?
+            mcb_directed_monte_carlo_with<Kernel, Graph, WeightMap, P>(index, weights, error, seed) :
+            mcb_directed_monte_carlo_with<Kernel, Graph, WeightMap, WideInt>(index, weights, error, seed);
 
     for (auto &c : best.cycles) {
         *out++ = std::move(c);
@@ -333,7 +315,9 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(
  * @param weight_map the edge weights
  * @param out output iterator, receiving one std::list<std::pair<Edge,int>> per cycle, where the integer
  *        is the coefficient of the edge (+1 if traversed along its direction, -1 if against)
- * @param p a prime number, with p >= d^2 where d is the dimension of the cycle space, and p^2 fitting in P
+ * @param p a prime number, with p >= d^2 where d is the dimension of the cycle space, and p^2 fitting in P. An
+ *        exception is thrown if p is not a prime number, or if p^2 does not fit in P (checked for integer
+ *        types of up to 128 bits).
  * @return the weight of the cycle basis
  */
 template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
@@ -349,9 +333,13 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_directed_fixed_pr
  * and the lightest basis is returned. The probability that the result is not a minimum cycle basis is
  * at most error.
  *
- * Running time is O(m^3 + m n^2 log n) up to the cost of the arithmetic modulo p. The integer type P
- * must be a built-in integer type large enough to hold p^2, where p is of the order of d^2, with d the
- * dimension of the cycle space. For the default 64-bit type this means d up to roughly 30000.
+ * Running time is O(m^3 + m n^2 log n) up to the cost of the arithmetic modulo p.
+ *
+ * The arithmetic modulo a prime p uses the signed integer type P, which must be able to hold p^2. The primes are
+ * chosen from a range of size about 128 d^2 log d, where d is the dimension of the cycle space, which is what
+ * the bound on the error probability needs. With the default 64-bit type this fits up to d of about 2500. For
+ * larger cycle spaces 128-bit integers are used automatically, which is slower but keeps the error probability.
+ * The result does not depend on which integer type was used.
  *
  * @param g a directed graph with positive edge weights
  * @param weight_map the edge weights

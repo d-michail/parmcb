@@ -134,6 +134,7 @@ set(
     "test_approx_mcb1.cpp"
     "test_dir_mcb.cpp"
     "test_mcb_directed.cpp"
+    "test_tbb_concurrency.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})

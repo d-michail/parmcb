@@ -345,6 +345,47 @@ namespace parmcb {
             return create_candidate_cycles(itPair.first, itPair.second);
         }
 
+        /**
+         * The candidate cycles of the edges outside the tree, also the ones whose two paths to the root start with the
+         * same edge, which are marked as degenerate and have the weight of the cycle which does not go through the root.
+         * For the other edges the cycles are the ones of create_candidate_cycles().
+         */
+        template<class EdgeIterator>
+        std::vector<CandidateCycle<Graph, WeightMap>> create_candidate_cycles_with_degenerate(EdgeIterator begin,
+                EdgeIterator end) const {
+            std::vector<CandidateCycle<Graph, WeightMap>> cycles;
+            for (EdgeIterator it = begin; it != end; it++) {
+                const Edge e = *it;
+                const Vertex a = boost::source(e, _g), b = boost::target(e, _g);
+                if (a == b) {
+                    continue;
+                }
+                const auto &na = node(a);
+                const auto &nb = node(b);
+                if (na == nullptr || nb == nullptr) {
+                    continue;
+                }
+                if ((na->has_pred() && na->pred() == e) || (nb->has_pred() && nb->pred() == e)) {
+                    continue; // an edge of the tree
+                }
+                if (_first_in_path[_index_map[a]] != _first_in_path[_index_map[b]]) {
+                    cycles.emplace_back(_id, e, boost::get(_weight_map, e) + na->weight() + nb->weight());
+                } else {
+                    std::vector<Edge> source_path, target_path;
+                    cycle_paths(e, source_path, target_path);
+                    WeightType weight = boost::get(_weight_map, e);
+                    for (const Edge &p : source_path) {
+                        weight += boost::get(_weight_map, p);
+                    }
+                    for (const Edge &p : target_path) {
+                        weight += boost::get(_weight_map, p);
+                    }
+                    cycles.emplace_back(_id, e, weight, true);
+                }
+            }
+            return cycles;
+        }
+
         std::vector<SerializableCandidateCycle<Graph>> create_serializable_candidate_cycles(
                 const ForestIndex<Graph> &forest_index) {
             // collect tree edges

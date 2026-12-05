@@ -352,6 +352,11 @@ namespace detail {
 #endif
         }
 
+        // the weight is only added at the process of rank 0, which outputs the cycles, and all the processes return it
+        {
+            PARMCB_PHASE(phase_weight_broadcast, PHASE_MPI_BROADCAST);
+            boost::mpi::broadcast(world, mcb_weight, 0);
+        }
         return mcb_weight;
     }
 

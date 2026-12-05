@@ -17,6 +17,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <type_traits>
 #include <vector>
 
 #include <parmcb/config.hpp>
@@ -121,38 +122,13 @@ public:
                 }
                 edges.assign(touching.begin(), touching.end());
             }
+            // the landmarks also have the cycles of the closed walks, the other vertices only simple cycles
+            tree_cycles[u] = is_landmark[u] ? tree.create_candidate_cycles_with_degenerate(edges.begin(), edges.end())
+                    : tree.create_candidate_cycles(edges.begin(), edges.end());
             std::vector<Vertex> needed;
-            for (const Edge &e : edges) {
-                const Vertex a = boost::source(e, g), b = boost::target(e, g);
-                if (a == b) {
-                    continue;
-                }
-                const auto &na = tree.node(a);
-                const auto &nb = tree.node(b);
-                if (na == nullptr || nb == nullptr) {
-                    continue;
-                }
-                if ((na->has_pred() && na->pred() == e) || (nb->has_pred() && nb->pred() == e)) {
-                    continue; // an edge of the tree
-                }
-                if (tree.first(a) != tree.first(b)) {
-                    tree_cycles[u].emplace_back(first_tree + u, e, boost::get(weight_map, e) + na->weight() + nb->weight());
-                } else if (is_landmark[u]) {
-                    std::vector<Edge> source_path, target_path;
-                    tree.cycle_paths(e, source_path, target_path);
-                    WeightType weight = boost::get(weight_map, e);
-                    for (const Edge &p : source_path) {
-                        weight += boost::get(weight_map, p);
-                    }
-                    for (const Edge &p : target_path) {
-                        weight += boost::get(weight_map, p);
-                    }
-                    tree_cycles[u].emplace_back(first_tree + u, e, weight, true);
-                } else {
-                    continue;
-                }
-                needed.push_back(a);
-                needed.push_back(b);
+            for (const auto &c : tree_cycles[u]) {
+                needed.push_back(boost::source(c.edge(), g));
+                needed.push_back(boost::target(c.edge(), g));
             }
             tree.keep_paths_to(needed);
         });
@@ -272,6 +248,18 @@ private:
     std::uint64_t _seed;
     std::size_t _landmarks;
     std::vector<std::size_t> _landmark_set;
+};
+
+/**
+ * True for the builder of the landmark collection, whose trees can be cut to the paths of their cycles and whose cycles
+ * can be degenerate.
+ */
+template<class Builder>
+struct is_landmark_builder: std::false_type {
+};
+
+template<class Graph, class WeightMap, bool ParallelUsingTBB>
+struct is_landmark_builder<LandmarkCyclesBuilder<Graph, WeightMap, ParallelUsingTBB>>: std::true_type {
 };
 
 } // detail

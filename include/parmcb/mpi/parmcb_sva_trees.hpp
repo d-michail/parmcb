@@ -30,6 +30,7 @@
 #include <parmcb/spvecgf2.hpp>
 #include <parmcb/detail/fvs.hpp>
 #include <parmcb/detail/cycles.hpp>
+#include <parmcb/detail/landmark_cycles.hpp>
 #include <parmcb/detail/support_update.hpp>
 #include <parmcb/profile.hpp>
 #include <parmcb/util.hpp>
@@ -41,7 +42,8 @@ namespace parmcb {
             class CertificateOutputIterator = parmcb::detail::NoCertificate>
     typename boost::property_traits<WeightMap>::value_type _mcb_sva_trees_mpi(const Graph &g, const WeightMap &weight_map,
             CycleOutputIterator out, boost::mpi::communicator &world,
-            CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
+            CertificateOutputIterator certificate_out = CertificateOutputIterator(),
+            CyclesBuilder cycles_builder = CyclesBuilder()) {
 
         typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
@@ -88,7 +90,6 @@ namespace parmcb {
              */
             std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
             std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
-            CyclesBuilder cycles_builder;
             cycles_builder(g, weight_map, trees, cycles);
 #ifdef PARMCB_LOGGING
             std::cout << "Total candidate cycles: " << cycles.size() << std::endl;
@@ -141,6 +142,9 @@ namespace parmcb {
             }
             perVertexCandidates[s].push_back(e);
         }
+        // the collection of the landmarks has cycles whose two paths share their first edges, and its trees are cut
+        // to the paths of their cycles, as the trees of the sequential algorithm
+        const bool landmark_collection = parmcb::detail::is_landmark_builder<CyclesBuilder>::value;
 
         /*
          * Build trees for local candidate cycles
@@ -160,7 +164,19 @@ namespace parmcb {
             auto build_tree = [&](std::size_t i) {
                 auto tree = std::make_shared<SPTree<Graph, WeightMap>>(i, g, boost::get(boost::vertex_index, g),
                         weight_map, items[i].first);
-                cycles_per_tree[i] = (*tree).create_candidate_cycles(items[i].second->begin(), items[i].second->end());
+                if (landmark_collection) {
+                    cycles_per_tree[i] = (*tree).create_candidate_cycles_with_degenerate(items[i].second->begin(),
+                            items[i].second->end());
+                    std::vector<Vertex> needed;
+                    for (const auto &c : cycles_per_tree[i]) {
+                        needed.push_back(boost::source(c.edge(), g));
+                        needed.push_back(boost::target(c.edge(), g));
+                    }
+                    (*tree).keep_paths_to(needed);
+                } else {
+                    cycles_per_tree[i] = (*tree).create_candidate_cycles(items[i].second->begin(),
+                            items[i].second->end());
+                }
                 trees[i] = tree;
             };
             if (ParallelUsingTBB) {
@@ -270,6 +286,11 @@ namespace parmcb {
         }
 #endif
 
+        // the weight is only added at the process of rank 0, which outputs the cycles, and all the processes return it
+        {
+            PARMCB_PHASE(phase_weight_broadcast, PHASE_MPI_BROADCAST);
+            boost::mpi::broadcast(world, mcb_weight, 0);
+        }
         return mcb_weight;
 
     }
@@ -372,6 +393,33 @@ namespace parmcb {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
                 parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true>, true, CertificateOutputIterator>(g,
                 weight_map, out, world, certificate_out);
+    }
+
+    /**
+     * MPI version of approx2_mcb_sva_landmark_trees(). All the processes call it with the same graph and the same
+     * landmarks parameter. The cycles are output at the process of rank 0, and all the processes return the weight of the
+     * basis, which is at most twice the minimum. The landmarks are chosen by the process of rank 0 with its seed, and
+     * then the cycles of the collection are divided among the processes. The basis may differ from the one of the
+     * sequential algorithm among cycles of the same weight, but not in the guarantee.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type approx2_mcb_sva_landmark_trees_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world,
+            std::uint64_t seed = std::random_device { }(), std::size_t landmarks = 0) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::LandmarkCyclesBuilder<Graph, WeightMap, false>, false>(g, weight_map, out, world,
+                parmcb::detail::NoCertificate(),
+                parmcb::detail::LandmarkCyclesBuilder<Graph, WeightMap, false>(seed, landmarks));
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type approx2_mcb_sva_landmark_trees_tbb_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world,
+            std::uint64_t seed = std::random_device { }(), std::size_t landmarks = 0) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::LandmarkCyclesBuilder<Graph, WeightMap, true>, true>(g, weight_map, out, world,
+                parmcb::detail::NoCertificate(),
+                parmcb::detail::LandmarkCyclesBuilder<Graph, WeightMap, true>(seed, landmarks));
     }
 
 } // namespace mcb

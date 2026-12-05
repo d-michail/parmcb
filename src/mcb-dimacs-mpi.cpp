@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <list>
+#include <random>
 
 #include <boost/config.hpp>
 #include <boost/graph/graph_traits.hpp>
@@ -41,6 +42,17 @@ auto create_algo(const po::variables_map &vm)
                 std::cout << "Using MCB_SVA_SIGNED_TBB_MPI" << std::endl;
             }
             mcb_weight = parmcb::mcb_sva_signed_tbb_mpi(graph, weight_map, out, world);
+        }
+        else if (vm["isobinarysearch"].as<bool>())
+        {
+            if (world.rank() == 0)
+            {
+                std::cout << "Using MCB_SVA_ISO_BINARY_SEARCH_TBB_MPI" << std::endl;
+            }
+            // the seed of the process of rank 0 is the one which is used
+            const std::uint64_t seed = vm["seed"].as<std::uint64_t>() != 0 ? vm["seed"].as<std::uint64_t>() : std::random_device{}();
+            mcb_weight = parmcb::mcb_sva_iso_binary_search_tbb_mpi(graph, weight_map, out, world,
+                    vm["error"].as<double>(), seed, 16, vm["combinations"].as<std::size_t>());
         }
         else if (vm["hortontrees"].as<bool>())
         {
@@ -80,7 +92,7 @@ int main(int argc, char *argv[])
         po::options_description desc(
             "Computes the minimum cycle basis of a weighted undirected graph given in DIMACS format");
         // @formatter:off
-        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("hortontrees", po::value<bool>()->default_value(false), "Use the cycles collection of Horton, which has the trees of all the vertices")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
+        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("hortontrees", po::value<bool>()->default_value(false), "Use the cycles collection of Horton, which has the trees of all the vertices")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("isobinarysearch", po::value<bool>()->default_value(false), "Use the randomized algorithm which searches the isometric cycles with a binary search (needs --signed=false)")("error", po::value<double>()->default_value(1e-6), "Error probability of the binary search algorithm")("seed", po::value<std::uint64_t>()->default_value(0), "Seed of the binary search algorithm, zero for a random one")("combinations", po::value<std::size_t>()->default_value(0), "Random combinations per node of the binary search algorithm, zero to choose from the error probability")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
 #ifdef PARMCB_PROFILING
                 ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file (one file for every process, with the rank as suffix)")
 #endif

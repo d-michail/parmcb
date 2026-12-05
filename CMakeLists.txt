@@ -123,6 +123,7 @@ if (PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
     set(
         DEMO_MPI_SOURCES
         "mcb-dimacs-mpi.cpp"
+        "mcb-directed-dimacs-mpi.cpp"
     )
     foreach(demosourcefile ${DEMO_MPI_SOURCES})
         string(REPLACE ".cpp" "" demoname ${demosourcefile})
@@ -208,7 +209,7 @@ if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
 endif()
 
 if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
-   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs" "mcb-dimacs-mpi")
+   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs" "mcb-dimacs-mpi" "mcb-directed-dimacs-mpi")
 else()
    set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs")
 endif()

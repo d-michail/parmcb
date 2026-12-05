@@ -11,6 +11,7 @@ install(FILES
         parmcb_sva_signed_tbb.hpp 
         parmcb_sva_signed.hpp 
         parmcb_sva_iso_bs.hpp
+        parmcb_sva_directed_iso_bs.hpp
         parmcb_sva_trees.hpp 
         parmcb.hpp 
         parmcb_dir_sva_signed.hpp

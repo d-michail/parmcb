@@ -20,6 +20,7 @@
 #include <parmcb/parmcb_approx_sva_directed.hpp>
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
+#include <parmcb/parmcb_sva_directed_iso_bs.hpp>
 #include <parmcb/profile.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/verify.hpp>
@@ -41,6 +42,10 @@ int main(int argc, char *argv[]) {
             ("input-file", po::value<std::string>()->required(), "Input file (DIMACS format)")
             ("pairs", po::bool_switch()->default_value(false),
                     "Use first and second shortest paths, instead of Dijkstra on a graph with p levels per vertex")
+            ("isobinarysearch", po::bool_switch()->default_value(false),
+                    "Search the isometric cycles with a binary search over random combinations, instead of an exact search per cycle")
+            ("combinations", po::value<std::size_t>()->default_value(0),
+                    "Random combinations per node of the binary search, zero to choose from the error probability")
             ("k", po::value<int>(), "Compute a (2k-1)-approximate basis, for a positive integer k, using a spanner")
             ("error", po::value<double>()->default_value(0.375), "Acceptable error probability, in (0,1)")
             ("seed", po::value<std::uint64_t>(), "Seed of the random number generator")
@@ -138,6 +143,20 @@ int main(int argc, char *argv[]) {
             mcb_weight = pairs ?
                     parmcb::approx_mcb_dir_sva_signed_monte_carlo(graph, weight_map, k, std::back_inserter(cycles), error, seed) :
                     parmcb::approx_mcb_sva_directed(graph, weight_map, k, std::back_inserter(cycles), error, seed);
+        } else if (vm["isobinarysearch"].as<bool>()) {
+            const std::size_t combinations = vm["combinations"].as<std::size_t>();
+#ifdef PARMCB_HAVE_TBB
+            if (parallel) {
+                std::cout << "Using MCB_SVA_DIRECTED_ISO_BINARY_SEARCH_TBB" << std::endl;
+                mcb_weight = parmcb::mcb_sva_directed_iso_binary_search_tbb(graph, get(boost::edge_weight, graph),
+                        std::back_inserter(cycles), error, seed, 16, combinations);
+            } else
+#endif
+            {
+                std::cout << "Using MCB_SVA_DIRECTED_ISO_BINARY_SEARCH" << std::endl;
+                mcb_weight = parmcb::mcb_sva_directed_iso_binary_search(graph, get(boost::edge_weight, graph),
+                        std::back_inserter(cycles), error, seed, 16, combinations);
+            }
         } else if (vm["pairs"].as<bool>()) {
             std::cout << "Using MCB_DIR_SVA_SIGNED (first and second shortest paths)" << std::endl;
 #ifdef PARMCB_HAVE_TBB

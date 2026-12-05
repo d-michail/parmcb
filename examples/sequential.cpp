@@ -17,7 +17,7 @@
 
 using namespace boost;
 
-int main(int argc, char *argv[]) {
+int main() {
 
     typedef adjacency_list<vecS, vecS, undirectedS, no_property, property<edge_weight_t, double> > Graph;
     typedef graph_traits<Graph>::edge_descriptor Edge;

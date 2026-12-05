@@ -52,6 +52,7 @@ static std::set<Edge> random_edges(std::mt19937 &rng, const Graph &g, unsigned p
 }
 
 TEST_CASE("fast update of the parities gives the parities of the update with a set of edges") {
+    typedef property_map<Graph, edge_weight_t>::type WeightMap;
     std::mt19937 rng(1);
     for (int it = 0; it < 60; it++) {
         const std::size_t n = 2 + rng() % 25;
@@ -67,26 +68,41 @@ TEST_CASE("fast update of the parities gives the parities of the update with a s
             return ids.at(e);
         };
 
+        // all the trees in the same arrays, as the lookup does it
+        std::vector<std::shared_ptr<Tree>> reference_trees, fast_trees;
         for (std::size_t source = 0; source < n; source++) {
-            Tree reference(source, g, index_map, weight, source);
-            Tree fast(source, g, index_map, weight, source);
-            fast.prepare_parity_update(edge_id);
+            reference_trees.push_back(std::make_shared<Tree>(source, g, index_map, weight, source));
+            fast_trees.push_back(std::make_shared<Tree>(source, g, index_map, weight, source));
+        }
+        parmcb::FlatParityForest<Graph, WeightMap> forest(fast_trees, edge_id, ids.size());
 
-            // many supports one after the other with the same trees, to check that the parities are reset
-            for (int round = 0; round < 6; round++) {
-                const std::set<Edge> signed_edges = random_edges(rng, g, rng() % 100);
-                std::vector<std::uint8_t> flags(ids.size(), 0);
-                for (const Edge &e : signed_edges)
-                    flags[ids.at(e)] = 1;
+        // many supports one after the other with the same trees, to check that the parities are reset
+        for (int round = 0; round < 6; round++) {
+            const std::set<Edge> signed_edges = random_edges(rng, g, rng() % 100);
+            // one more flag, which is never set
+            std::vector<std::uint8_t> flags(ids.size() + 1, 0);
+            for (const Edge &e : signed_edges)
+                flags[ids.at(e)] = 1;
 
-                reference.update_parities(signed_edges);
-                fast.update_parities(flags);
+            for (std::size_t source = 0; source < n; source++)
+                reference_trees[source]->update_parities(signed_edges);
+            // the update of all the trees, and of a part of the trees, which is what the threads do
+            if (round % 2 == 0) {
+                forest.update(flags);
+            } else {
+                const std::size_t middle = n / 2;
+                forest.update(flags, middle, n);
+                forest.update(flags, 0, middle);
+            }
+            for (std::size_t source = 0; source < n; source++) {
+                const Tree &reference = *reference_trees[source];
+                const Tree &fast = *fast_trees[source];
                 for (std::size_t v = 0; v < n; v++) {
                     INFO("iteration " << it << " source " << source << " round " << round << " vertex " << v);
                     // a vertex which is not reachable from the source of a tree has no node
                     REQUIRE((reference.node(v) == nullptr) == (fast.node(v) == nullptr));
                     if (reference.node(v) != nullptr)
-                        CHECK(reference.node(v)->parity() == fast.node(v)->parity());
+                        CHECK(reference.node(v)->parity() == forest.parity(fast.node(v)->flat_index()));
                 }
             }
         }

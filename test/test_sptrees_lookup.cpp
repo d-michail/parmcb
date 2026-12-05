@@ -126,6 +126,10 @@ static void check_lookup(unsigned seed, int iterations, int max_weight) {
             return a.weight() < b.weight();
         });
         parmcb::ShortestOddCycleLookup<Graph, WeightMap, Parallel> lookup(g, weight, trees, cycles, true);
+        // small parts, so that the graphs of the test also use the parallel parts of the scan, with different sizes
+        const std::size_t sizes[][3] = { { 0, 1, 1 }, { 3, 2, 1 }, { 10, 7, 3 }, { 4096, 4096, 256 } };
+        const std::size_t *chosen = sizes[it % 4];
+        lookup.set_scan_sizes(chosen[0], chosen[1], chosen[2]);
         parmcb::CandidateCycleBuilder<Graph, WeightMap> reference_builder(g, weight);
 
         // many supports with the same lookup
@@ -148,8 +152,8 @@ static void check_lookup(unsigned seed, int iterations, int max_weight) {
             REQUIRE(std::get<2>(actual) == std::get<2>(expected));
             if (std::get<2>(expected)) {
                 CHECK(std::get<1>(actual) == std::get<1>(expected));
-                if (!Parallel)
-                    CHECK(std::get<0>(actual) == std::get<0>(expected));
+                // also the parallel lookup returns the cycle of the first candidate which gives one
+                CHECK(std::get<0>(actual) == std::get<0>(expected));
             }
         }
     }
@@ -164,6 +168,40 @@ TEST_CASE("lookup of the shortest odd cycle, sequential, isometric cycles") {
 }
 
 #ifdef PARMCB_HAVE_TBB
+TEST_CASE("lookup of the shortest odd cycle, parallel scan with many small parts finds the first candidate") {
+    typedef property_map<Graph, edge_weight_t>::type WeightMap;
+    // many candidates, and many small tasks, so that the tasks of later candidates often finish before the earlier ones
+    std::mt19937 rng(77);
+    const std::size_t n = 100;
+    Graph g = random_graph(rng, n, 3 * n, 3);
+    auto weight = get(edge_weight, g);
+    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
+    std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
+    parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true> builder;
+    builder(g, weight, trees, cycles);
+    std::stable_sort(cycles.begin(), cycles.end(), [](const auto &a, const auto &b) {
+        return a.weight() < b.weight();
+    });
+    REQUIRE(cycles.size() > 10000);
+    parmcb::ShortestOddCycleLookup<Graph, WeightMap, true> lookup(g, weight, trees, cycles, true);
+    parmcb::ShortestOddCycleLookup<Graph, WeightMap, false> sequential(g, weight, trees, cycles, true);
+    const std::size_t sizes[][3] = { { 0, 16, 2 }, { 0, 64, 4 }, { 50, 100, 1 } };
+    for (int round = 0; round < 300; round++) {
+        // a support with few edges makes the first odd candidates far from the beginning
+        const std::set<Edge> signed_edges = random_edges(rng, g, round % 3 == 0 ? 2 : 5 + rng() % 60);
+        const std::size_t *chosen = sizes[round % 3];
+        lookup.set_scan_sizes(chosen[0], chosen[1], chosen[2]);
+        auto expected = sequential(signed_edges);
+        auto actual = lookup(signed_edges);
+        INFO("round " << round);
+        REQUIRE(std::get<2>(actual) == std::get<2>(expected));
+        if (std::get<2>(expected)) {
+            CHECK(std::get<1>(actual) == std::get<1>(expected));
+            CHECK(std::get<0>(actual) == std::get<0>(expected));
+        }
+    }
+}
+
 TEST_CASE("lookup of the shortest odd cycle, parallel, feedback vertex set trees") {
     check_lookup<true, parmcb::detail::FVSCyclesBuilder<Graph, property_map<Graph, edge_weight_t>::type, true>>(4, 120, 3);
 }

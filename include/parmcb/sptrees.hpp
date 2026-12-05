@@ -25,8 +25,10 @@
 #include <parmcb/spvecgf2.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <set>
 #include <stack>
@@ -898,6 +900,17 @@ namespace parmcb {
             this->edge_ids_for_flags = std::move(edge_ids);
         }
 
+        /**
+         * The sizes of the parallel scan of the sorted candidates (with TBB): the number of the first candidates which
+         * are scanned by one thread, the size of the next part, which doubles for every part after it, and the
+         * smallest number of candidates of a task. They only change the speed, not the result.
+         */
+        void set_scan_sizes(std::size_t first_part, std::size_t part, std::size_t grain) {
+            scan_first_part = first_part;
+            scan_part = (std::max)(part, static_cast<std::size_t>(1));
+            scan_grain = (std::max)(grain, static_cast<std::size_t>(1));
+        }
+
         std::tuple<std::set<Edge>, WeightType, bool> operator()(const std::set<Edge> &edges) {
             // flags of the signed edges
             for (std::size_t id : signed_ids)
@@ -967,6 +980,10 @@ namespace parmcb {
             PARMCB_PHASE_END(phase_parity);
             PARMCB_PHASE(phase_scan, PHASE_CANDIDATE_SCAN);
 
+            if (sorted_cycles) {
+                return first_odd_cycle_parallel();
+            }
+
             std::less<WeightType> compare = std::less<WeightType>();
             typedef std::tuple<std::set<Edge>, WeightType, bool> cycle_t;
             auto cycle_min = [compare](const cycle_t &c1, const cycle_t &c2) {
@@ -1006,6 +1023,66 @@ namespace parmcb {
                     cycle_min);
         }
 
+        /*
+         * With the candidates sorted by weight, the shortest odd cycle is the one of the first candidate which has
+         * an odd intersection and gives a cycle, which is what the sequential scan returns. Most of the time it is
+         * among the first candidates, so they are scanned by one thread, without the cost of starting the tasks, and
+         * the rest in parts which double their size, in parallel. A task stops as soon as a candidate with a smaller
+         * position has given a cycle, so the work after it is not done.
+         */
+        std::tuple<std::set<Edge>, WeightType, bool> first_odd_cycle_parallel() {
+            typedef std::tuple<std::set<Edge>, WeightType, bool> cycle_t;
+            const std::size_t count = cycles.size();
+            const std::size_t first_part = (std::min)(count, scan_first_part);
+            {
+                PARMCB_LOCAL_COUNTERS(counters);
+                for (std::size_t i = 0; i < first_part; i++) {
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_CANDIDATES_SCANNED, 1);
+                    if (!is_odd(i)) {
+                        continue;
+                    }
+                    cycle_t cc = candidate_cycle_builder.build_odd(trees, cycles[i], false, WeightType());
+                    if (std::get<2>(cc)) {
+                        return cc;
+                    }
+                }
+            }
+
+            std::atomic<std::size_t> best(count);
+            std::mutex best_mutex;
+            cycle_t best_cycle(std::set<Edge>(), WeightType(), false);
+            std::size_t begin = first_part;
+            std::size_t part = scan_part;
+            while (begin < count && best.load() == count) {
+                part *= 2;
+                const std::size_t end = (std::min)(count, begin + part);
+                tbb::parallel_for(tbb::blocked_range<std::size_t>(begin, end, scan_grain),
+                        [&](const tbb::blocked_range<std::size_t> &r) {
+                            PARMCB_LOCAL_COUNTERS(counters);
+                            for (std::size_t i = r.begin(); i < r.end(); i++) {
+                                if (i >= best.load(std::memory_order_relaxed)) {
+                                    break;
+                                }
+                                PARMCB_LOCAL_COUNT(counters, COUNTER_CANDIDATES_SCANNED, 1);
+                                if (!is_odd(i)) {
+                                    continue;
+                                }
+                                cycle_t cc = candidate_cycle_builder.build_odd(trees, cycles[i], false, WeightType());
+                                if (std::get<2>(cc)) {
+                                    std::lock_guard<std::mutex> lock(best_mutex);
+                                    if (i < best.load()) {
+                                        best.store(i);
+                                        best_cycle = std::move(cc);
+                                    }
+                                    break;
+                                }
+                            }
+                        });
+                begin = end;
+            }
+            return best_cycle;
+        }
+
         const Graph &g;
         const WeightMap &weight_map;
         const CandidateCycleBuilder<Graph, WeightMap> candidate_cycle_builder;
@@ -1021,6 +1098,9 @@ namespace parmcb {
         std::vector<std::uint32_t> candidate_u;
         std::vector<std::uint32_t> candidate_v;
         std::vector<std::uint32_t> candidate_edge;
+        std::size_t scan_first_part = 4096;
+        std::size_t scan_part = 4096;
+        std::size_t scan_grain = 256;
     };
 
 } // parmcb

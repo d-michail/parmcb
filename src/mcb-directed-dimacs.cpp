@@ -22,10 +22,6 @@
 #include <parmcb/util.hpp>
 #include <parmcb/verify.hpp>
 
-#ifdef PARMCB_HAVE_TBB
-#include <tbb/global_control.h>
-#endif
-
 using namespace boost;
 namespace po = boost::program_options;
 
@@ -86,13 +82,14 @@ int main(int argc, char *argv[]) {
 
     const bool parallel = vm["parallel"].as<bool>();
 #ifdef PARMCB_HAVE_TBB
-    std::size_t cores = vm.count("cores") ? static_cast<std::size_t>(vm["cores"].as<int>()) : 0;
-    if (cores == 0) {
-        cores = boost::thread::hardware_concurrency();
-    }
-    // must stay alive while the algorithm runs
-    tbb::global_control concurrency_limit(tbb::global_control::max_allowed_parallelism, cores);
     if (parallel) {
+        std::size_t cores = vm.count("cores") ? static_cast<std::size_t>(vm["cores"].as<int>()) : 0;
+        if (cores == 0) {
+            // all cores, which is the default of TBB
+            cores = boost::thread::hardware_concurrency();
+        } else {
+            parmcb::set_global_tbb_concurrency(cores);
+        }
         std::cout << "Using cores: " << cores << std::endl;
     }
 #else

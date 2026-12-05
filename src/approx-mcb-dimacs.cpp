@@ -149,14 +149,16 @@ int main(int argc, char *argv[]) {
     std::cout << "Using k=" << k << ", approximation will be " << (2*k-1) << std::endl;
 
 #ifdef PARMCB_HAVE_TBB
-    if (vm.count("cores")) {
+    if (vm.count("cores") && vm["parallel"].as<bool>()) {
     	std::size_t cores = vm["cores"].as<int>();
         if (cores == 0) {
+            // all cores, which is the default of TBB
             cores = boost::thread::hardware_concurrency();
-        }
-        if (vm["verbose"].as<bool>() && vm["parallel"].as<bool>()) {
-            std::cout << "Using cores: " << cores << std::endl;
+        } else {
             parmcb::set_global_tbb_concurrency(cores);
+        }
+        if (vm["verbose"].as<bool>()) {
+            std::cout << "Using cores: " << cores << std::endl;
         }
     }
 #endif

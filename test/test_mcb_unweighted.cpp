@@ -339,7 +339,8 @@ TEST_CASE("search of the signed graph finds shortest paths, for any signs, hidde
             // with the same vertex as both endpoints the path is a closed walk, which may repeat an edge
             if (s == t)
                 continue;
-            const std::uint32_t hidden_from = (rng() % 2) ? parmcb::detail::UnweightedSignedBfs::NOT_SIGNED : rng() % (signed_count + 1);
+            const std::uint32_t hidden_from = (rng() % 2) ? static_cast<std::uint32_t>(parmcb::detail::UnweightedSignedBfs::NOT_SIGNED)
+                    : static_cast<std::uint32_t>(rng() % (signed_count + 1));
             const long expected = reference_distance(index, s, s_sign, t, t_sign, rank, hidden_from);
             std::size_t max_len = (rng() % 3 == 0) ? static_cast<std::size_t>(rng() % 8) : (std::numeric_limits<std::size_t>::max)();
 

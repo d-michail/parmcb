@@ -64,7 +64,11 @@ namespace parmcb {
                 _vertex(), _parity(false), _weight(WeightType()), _pred(), _has_pred(false) {
         }
 
-        SPNode(Vertex vertex, WeightType weight) :
+        /**
+         * The root of a tree, which has no edge to its parent and the weight zero. The weight is the distance of the
+         * root from itself, which is always zero, so it is not used.
+         */
+        SPNode(Vertex vertex, WeightType /* weight */) :
                 _vertex(vertex), _parity(false), _weight(WeightType()), _pred(), _has_pred(false) {
         }
 
@@ -260,7 +264,7 @@ namespace parmcb {
             return _g;
         }
 
-        const std::size_t id() const {
+        std::size_t id() const {
             return _id;
         }
 
@@ -921,7 +925,7 @@ namespace parmcb {
                 signed_flags[id] = 1;
                 signed_ids.push_back(id);
             }
-            return compute_shortest_odd_cycle(edges);
+            return compute_shortest_odd_cycle();
         }
 
     private:
@@ -932,7 +936,7 @@ namespace parmcb {
         }
 
         template<bool is_tbb_enabled = ParallelUsingTBB>
-        std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(const std::set<Edge> &edges,
+        std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(
                 typename std::enable_if<!is_tbb_enabled>::type* = 0) {
 
             PARMCB_PHASE(phase_parity, PHASE_PARITY_UPDATE);
@@ -969,7 +973,7 @@ namespace parmcb {
         }
 
         template<bool is_tbb_enabled = ParallelUsingTBB>
-        std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(const std::set<Edge> &edges,
+        std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(
                 typename std::enable_if<is_tbb_enabled>::type* = 0) {
 
             PARMCB_PHASE(phase_parity, PHASE_PARITY_UPDATE);

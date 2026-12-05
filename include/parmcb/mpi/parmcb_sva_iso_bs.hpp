@@ -40,7 +40,6 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_bs_mpi_impl(c
         const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world, double error,
         std::uint64_t seed, std::size_t block_size, std::size_t combinations,
         CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
-    typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
     typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
     typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 

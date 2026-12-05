@@ -87,12 +87,12 @@ template<class T>
 T fp<T>::get_mult_inverse(T &a, T &p) {
 #ifdef PARMCB_INVARIANTS_CHECK
     if ( p <= 0 )
-        throw new std::runtime_error("p is not positive");
+        throw std::runtime_error("p is not positive");
 #endif
 
     T x, y;
     if (fp<T>::ext_gcd(a, p, x, y) != 1) {
-        throw new std::runtime_error("mult inverse does not exist");
+        throw std::runtime_error("mult inverse does not exist");
     }
     return x;
 }
@@ -115,7 +115,7 @@ public:
         T sqrtt = T(sqrt(p)) + 1;
 #ifdef PARMCB_INVARIANTS_CHECK
          if ( sqrtt * sqrtt < p )
-             throw new std::runtime_error("error calculating square");
+             throw std::runtime_error("error calculating square");
 #endif
         while (t <= sqrtt) {
             if (p % t == zero)

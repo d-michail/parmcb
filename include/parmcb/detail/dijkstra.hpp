@@ -129,7 +129,7 @@ namespace parmcb {
         typedef typename boost::graph_traits<Graph>::directed_category DirectedCat;
         bool is_directed = boost::detail::is_directed(DirectedCat());
         if (!is_directed) { 
-            throw new std::runtime_error("Graph is not directed.");
+            throw std::runtime_error("Graph is not directed.");
         }
 
         std::less<DistanceType> compare;

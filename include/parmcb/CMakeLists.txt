@@ -3,6 +3,7 @@ install(FILES
         forestindex.hpp 
         fp.hpp    
         parmcb_approx_sva_directed.hpp
+        parmcb_approx_sva_iso_bs.hpp
         parmcb_approx_sva_signed_unweighted.hpp
         parmcb_approx_sva_signed_tbb.hpp 
         parmcb_approx_sva_signed.hpp 

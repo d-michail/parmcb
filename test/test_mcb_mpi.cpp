@@ -271,6 +271,123 @@ void check_choice_of_the_run() {
     expect(choose({ R { 2, 0 }, R { 1, 1, 6 } }, { 0.0, 1.0 }), none, "a failed run, first");
 }
 
+typedef property_map<Graph, edge_weight_t>::type WeightMap;
+typedef std::function<double(const Graph &, const WeightMap &, std::size_t, Out, mpi::communicator &)> ApproxAlgorithm;
+
+struct ApproxEntry {
+    const char *name;
+    ApproxAlgorithm algorithm;
+};
+
+/* the approximation algorithms with an MPI algorithm for the spanner, which output the cycles at rank 0 */
+const ApproxEntry approx_algorithms[] = {
+    { "signed graph", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_signed_tbb_mpi(g, w, k, o, world); } },
+    { "fvs trees", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_fvs_trees_mpi(g, w, k, o, world); } },
+    { "fvs trees tbb", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_fvs_trees_tbb_mpi(g, w, k, o, world); } },
+    { "iso trees", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_iso_trees_mpi(g, w, k, o, world); } },
+    { "iso trees tbb", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_iso_trees_tbb_mpi(g, w, k, o, world); } },
+    { "iso binary search", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_iso_binary_search_mpi(g, w, k, o, world, 1e-9, 12345); } },
+    { "iso binary search tbb", [](const Graph &g, const WeightMap &w, std::size_t k, Out o, mpi::communicator &world) {
+        return parmcb::approx_mcb_sva_iso_binary_search_tbb_mpi(g, w, k, o, world, 1e-9, 12345); } },
+};
+
+/*
+ * The approximation algorithms with the processes of MPI. The result is a cycle basis of weight between the minimum
+ * and 2k-1 times the minimum, for the weight of the oracle, and for k=1 the minimum. All the processes return the weight
+ * of the basis, which is the weight of its cycles. The graph may have loops and multiple edges.
+ */
+void check_approximation(mpi::communicator &world, Graph &g, double minimum, const std::string &description) {
+    auto weight = get(edge_weight, g);
+    for (std::size_t k : { 1, 2, 3 }) {
+        for (const ApproxEntry &entry : approx_algorithms) {
+            std::vector<Cycle> cycles;
+            const double w = entry.algorithm(g, weight, k, std::back_inserter(cycles), world);
+            world.barrier();
+            const std::string what = description + ", approximation " + entry.name + ", k = " + std::to_string(k) + ", "
+                    + std::to_string(world.size()) + " processes";
+            check_same_weight(world, w, what);
+            if (world.rank() != 0) {
+                if (!cycles.empty())
+                    fail(world, what + ": output on a process which is not the root");
+                continue;
+            }
+            const double tolerance = 1e-9 * std::max(1.0, minimum);
+            if (w < minimum - tolerance)
+                fail(world, what + ": weight " + std::to_string(w) + " is less than the minimum " + std::to_string(minimum));
+            if (w > (2.0 * k - 1.0) * minimum + tolerance)
+                fail(world, what + ": weight " + std::to_string(w) + " is more than " + std::to_string(2 * k - 1)
+                        + " times the minimum " + std::to_string(minimum));
+            if (cycles.size() != dimension_of(g))
+                fail(world, what + ": " + std::to_string(cycles.size()) + " cycles instead of " + std::to_string(dimension_of(g)));
+            else if (!parmcb::is_undirected_cycle_basis(g, cycles))
+                fail(world, what + ": not a cycle basis");
+            double sum = 0.0;
+            for (const auto &c : cycles)
+                for (const auto &e : c)
+                    sum += get(edge_weight, g, e);
+            if (std::fabs(sum - w) > 1e-9 * std::max(1.0, w))
+                fail(world, what + ": reported weight differs from the weight of the cycles");
+        }
+    }
+}
+
+std::vector<std::set<Edge>> edge_sets(const std::vector<Cycle> &cycles) {
+    std::vector<std::set<Edge>> result;
+    for (const auto &c : cycles)
+        result.emplace_back(c.begin(), c.end());
+    return result;
+}
+
+/*
+ * The approximation algorithms give the same weight as the sequential ones. With the binary search they also give the
+ * same cycles with the same seed, whatever the number of processes. The order of the edges inside a cycle is the one
+ * of a set of edges of the spanner, which depends on the memory, hence the cycles are compared as sets of edges.
+ */
+void check_approximation_like_sequential(mpi::communicator &world, Graph &g, const std::string &description) {
+    auto weight = get(edge_weight, g);
+    for (std::size_t k : { 1, 2, 4 }) {
+        for (int threads = 0; threads < 2; threads++) {
+            const std::uint64_t seed = 31;
+            std::vector<Cycle> cycles, signed_cycles, trees_cycles;
+            const std::uint64_t my_seed = seed + static_cast<std::uint64_t>(world.rank());
+            const double w = threads ? parmcb::approx_mcb_sva_iso_binary_search_tbb_mpi(g, weight, k, std::back_inserter(cycles), world, 1e-6, my_seed)
+                    : parmcb::approx_mcb_sva_iso_binary_search_mpi(g, weight, k, std::back_inserter(cycles), world, 1e-6, my_seed);
+            const double ws = parmcb::approx_mcb_sva_signed_tbb_mpi(g, weight, k, std::back_inserter(signed_cycles), world);
+            const double wt = threads ? parmcb::approx_mcb_sva_iso_trees_tbb_mpi(g, weight, k, std::back_inserter(trees_cycles), world)
+                    : parmcb::approx_mcb_sva_iso_trees_mpi(g, weight, k, std::back_inserter(trees_cycles), world);
+            world.barrier();
+            const std::string what = description + ", k = " + std::to_string(k) + (threads ? ", tbb, " : ", ") + std::to_string(world.size())
+                    + " processes";
+            check_same_weight(world, w, what + ", binary search");
+            if (world.rank() != 0)
+                continue;
+            std::vector<Cycle> sequential;
+            const double expected = threads ? parmcb::approx_mcb_sva_iso_binary_search_tbb(g, weight, k, std::back_inserter(sequential), 1e-6, seed)
+                    : parmcb::approx_mcb_sva_iso_binary_search(g, weight, k, std::back_inserter(sequential), 1e-6, seed);
+            if (w != expected)
+                fail(world, what + ": binary search weight " + std::to_string(w) + " instead of " + std::to_string(expected));
+            if (edge_sets(cycles) != edge_sets(sequential))
+                fail(world, what + ": binary search cycles differ from the ones of the sequential algorithm");
+            // the weight of the other algorithms, which are minimum bases of the spanner
+            std::vector<Cycle> sequential_signed, sequential_trees;
+            const double es = parmcb::approx_mcb_sva_signed(g, weight, k, std::back_inserter(sequential_signed));
+            const double et = parmcb::approx_mcb_sva_iso_trees(g, weight, k, std::back_inserter(sequential_trees));
+            if (std::fabs(ws - es) > 1e-9 * std::max(1.0, es))
+                fail(world, what + ": signed graph weight " + std::to_string(ws) + " instead of " + std::to_string(es));
+            if (std::fabs(wt - et) > 1e-9 * std::max(1.0, et))
+                fail(world, what + ": iso trees weight " + std::to_string(wt) + " instead of " + std::to_string(et));
+            if (signed_cycles.size() != sequential_signed.size() || trees_cycles.size() != sequential_trees.size())
+                fail(world, what + ": a different number of cycles");
+        }
+    }
+}
+
 typedef adjacency_list<vecS, vecS, directedS, no_property, property<edge_weight_t, double>> DiGraph;
 typedef graph_traits<DiGraph>::edge_descriptor DiEdge;
 typedef std::list<std::pair<DiEdge, int>> DiCycle;
@@ -325,6 +442,56 @@ void check_directed(mpi::communicator &world, std::size_t n, const std::vector<o
     }
 }
 
+/*
+ * The directed approximation algorithm with the processes of MPI: a directed cycle basis of weight between the minimum
+ * and 2k-1 times the minimum, which is the one of the sequential algorithm with the same seed, whatever the number of
+ * processes. The graphs have loops, parallel and antiparallel edges.
+ */
+void check_directed_approximation(mpi::communicator &world, std::size_t n, const std::vector<oracle::EdgeSpec> &specs,
+        const std::string &description) {
+    DiGraph g(n);
+    for (const auto &e : specs)
+        add_edge(e.s, e.t, e.w, g);
+    auto weight = get(edge_weight, g);
+    const double minimum = oracle::minimum_cycle_basis_weight(n, specs);
+    for (std::size_t k : { 1, 2, 3 }) {
+        for (int threads = 0; threads < 2; threads++) {
+            const std::uint64_t seed = 17;
+            std::vector<DiCycle> cycles;
+            const std::uint64_t my_seed = seed + static_cast<std::uint64_t>(world.rank());
+            const double w = threads ? parmcb::approx_mcb_sva_directed_iso_binary_search_tbb_mpi(g, weight, k, std::back_inserter(cycles), world, 1e-9, my_seed)
+                    : parmcb::approx_mcb_sva_directed_iso_binary_search_mpi(g, weight, k, std::back_inserter(cycles), world, 1e-9, my_seed);
+            world.barrier();
+            const std::string what = description + ", directed approximation" + (threads ? " tbb" : "") + ", k = "
+                    + std::to_string(k) + ", " + std::to_string(world.size()) + " processes";
+            check_same_weight(world, w, what);
+            if (world.rank() != 0) {
+                if (!cycles.empty())
+                    fail(world, what + ": output on a process which is not the root");
+                continue;
+            }
+            std::vector<DiCycle> sequential;
+            const double expected = threads ? parmcb::approx_mcb_sva_directed_iso_binary_search_tbb(g, weight, k, std::back_inserter(sequential), 1e-9, seed)
+                    : parmcb::approx_mcb_sva_directed_iso_binary_search(g, weight, k, std::back_inserter(sequential), 1e-9, seed);
+            if (w != expected)
+                fail(world, what + ": weight " + std::to_string(w) + " instead of " + std::to_string(expected));
+            if (cycles != sequential)
+                fail(world, what + ": cycles differ from the ones of the sequential algorithm");
+            if (!parmcb::is_directed_cycle_basis(g, cycles))
+                fail(world, what + ": not a directed cycle basis");
+            double sum = 0.0;
+            for (const auto &c : cycles)
+                for (const auto &e : c)
+                    sum += std::abs(e.second) * get(edge_weight, g, e.first);
+            if (std::fabs(sum - w) > 1e-9 * std::max(1.0, w))
+                fail(world, what + ": reported weight differs from the weight of the cycles");
+            const double tolerance = 1e-9 * std::max(1.0, minimum);
+            if (w < minimum - tolerance || w > (2.0 * k - 1.0) * minimum + tolerance)
+                fail(world, what + ": weight " + std::to_string(w) + " and the minimum is " + std::to_string(minimum));
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -361,6 +528,62 @@ int main(int argc, char *argv[]) {
     }
 
     check_choice_of_the_run();
+
+    // the approximation algorithms with a spanner: small graphs with loops and multiple edges, compared with the oracle
+    for (int max_weight : { 1, 5 }) {
+        std::mt19937 rng(5000 + max_weight);
+        for (int it = 0; it < 8; it++) {
+            const std::size_t n = 3 + rng() % 7;
+            auto specs = oracle::random_edges(rng, n, n + 1 + rng() % 9, it % 2 == 0, max_weight);
+            Graph g = build(specs, n);
+            check_approximation(world, g, oracle::minimum_cycle_basis_weight_gf2(n, specs),
+                    "approximation graph " + std::to_string(it) + " max weight " + std::to_string(max_weight));
+        }
+    }
+    // larger graphs, the same weight and cycles as the sequential algorithms
+    for (int max_weight : { 3, 20 }) {
+        std::mt19937 rng(6000 + max_weight);
+        for (int it = 0; it < 2; it++) {
+            const std::size_t n = 70 + rng() % 70;
+            auto specs = oracle::random_edges(rng, n, 2 * n + rng() % n, true, max_weight);
+            Graph g = build(specs, n);
+            check_approximation_like_sequential(world, g, "graph with " + std::to_string(n) + " vertices");
+        }
+    }
+    {
+        // graphs whose spanner has no cycle or has no edge outside, with more processes than edges outside
+        std::vector<oracle::EdgeSpec> path;
+        for (std::size_t i = 0; i + 1 < 6; i++)
+            path.push_back(oracle::EdgeSpec { i, i + 1, 1.0 });
+        Graph path_graph = build(path, 6);
+        check_approximation(world, path_graph, 0.0, "a path");
+        std::vector<oracle::EdgeSpec> cycle = path;
+        cycle.push_back(oracle::EdgeSpec { 5, 0, 2.0 });
+        Graph cycle_graph = build(cycle, 6);
+        check_approximation(world, cycle_graph, 7.0, "a cycle");
+        check_approximation_like_sequential(world, cycle_graph, "a cycle");
+        std::vector<oracle::EdgeSpec> loops_and_parallel = cycle;
+        loops_and_parallel.push_back(oracle::EdgeSpec { 2, 2, 4.0 });
+        loops_and_parallel.push_back(oracle::EdgeSpec { 1, 2, 3.0 });
+        loops_and_parallel.push_back(oracle::EdgeSpec { 1, 2, 5.0 });
+        Graph multigraph = build(loops_and_parallel, 8);
+        check_approximation(world, multigraph, oracle::minimum_cycle_basis_weight_gf2(8, loops_and_parallel),
+                "a graph with a loop and parallel edges, and isolated vertices");
+        std::vector<oracle::EdgeSpec> no_edges;
+        Graph empty = build(no_edges, 4);
+        check_approximation(world, empty, 0.0, "a graph without edges");
+    }
+
+    // the directed approximation algorithm against the oracle and the sequential algorithm
+    for (int max_weight : { 2, 7 }) {
+        std::mt19937 rng(7000 + max_weight);
+        for (int it = 0; it < 8; it++) {
+            const std::size_t n = 3 + rng() % 5;
+            auto specs = oracle::random_edges(rng, n, n + rng() % 9, it % 3 == 0, max_weight);
+            check_directed_approximation(world, n, specs, "directed graph " + std::to_string(it) + " max weight "
+                    + std::to_string(max_weight));
+        }
+    }
 
     // the binary search algorithm gives the same cycles as the sequential one: small graphs, with fewer vertices than
     // processes for some numbers of them, larger graphs, and graphs which are not connected

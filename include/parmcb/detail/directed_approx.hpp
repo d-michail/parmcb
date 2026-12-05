@@ -86,6 +86,52 @@ public:
     }
 
     /**
+     * Does the spanner have cycles? It has the same connected components as the graph.
+     */
+    bool spanner_has_cycles() const {
+        return _spanner_to_graph.size() + _index.weak_connected_components() > _index.num_vertices();
+    }
+
+    /**
+     * Compute the minimum cycle basis of the spanner with the exact algorithm, and output its cycles as cycles of
+     * the graph. The exact algorithm may be a collective one, which outputs its cycles at one process only.
+     *
+     * @return the weight of the basis, as the exact algorithm returns it
+     */
+    template<class ExactAlgorithm, class CycleOutputIterator>
+    W run_spanner_exact(const ExactAlgorithm &exact, CycleOutputIterator out) {
+        std::vector<SpannerCycle> spanner_cycles;
+        auto spanner_weights = boost::get(boost::edge_weight, _spanner);
+        const W weight = exact(_spanner, spanner_weights, std::back_inserter(spanner_cycles));
+        for (const auto &sc : spanner_cycles) {
+            Cycle c;
+            for (const auto &se : sc) {
+                c.emplace_back(_index.edge(_spanner_edge_to_graph.at(se.first)), se.second);
+            }
+            *out++ = std::move(c);
+        }
+        return weight;
+    }
+
+    /**
+     * The cycle of the i-th edge which is not in the spanner, as the numbers of the edges of the graph with their
+     * coefficients.
+     *
+     * @return the weight of the cycle
+     */
+    W non_spanner_cycle(std::size_t i, std::vector<std::pair<std::uint32_t, int>> &numbers) const {
+        numbers.clear();
+        return cycle_numbers_of_non_spanner_edge(_non_spanner[i], numbers);
+    }
+
+    /**
+     * The edge of the graph with a number.
+     */
+    Edge edge(std::size_t number) const {
+        return _index.edge(number);
+    }
+
+    /**
      * Compute the cycles. The exact algorithm is a function object which computes a directed minimum cycle basis of
      * the spanner: exact(spanner, weight_map, output_iterator) returns the weight of the basis.
      */
@@ -95,18 +141,9 @@ public:
         W total = W();
 
         // exact minimum cycle basis of the spanner
-        if (_index_of_spanner_has_cycles()) {
+        if (spanner_has_cycles()) {
             PARMCB_PHASE(phase_spanner_exact, PHASE_SPANNER_EXACT);
-            std::vector<SpannerCycle> spanner_cycles;
-            auto spanner_weights = boost::get(boost::edge_weight, _spanner);
-            total += exact(_spanner, spanner_weights, std::back_inserter(spanner_cycles));
-            for (const auto &sc : spanner_cycles) {
-                Cycle c;
-                for (const auto &se : sc) {
-                    c.emplace_back(_index.edge(_spanner_edge_to_graph.at(se.first)), se.second);
-                }
-                *out++ = std::move(c);
-            }
+            total += run_spanner_exact(exact, out);
         }
 
         // cycles of the edges which are not in the spanner
@@ -134,8 +171,7 @@ private:
     };
 
     bool _index_of_spanner_has_cycles() const {
-        // the spanner has the same connected components as the graph
-        return _spanner_to_graph.size() + _index.weak_connected_components() > _index.num_vertices();
+        return spanner_has_cycles();
     }
 
     /*
@@ -214,13 +250,22 @@ private:
 #endif
     }
 
-    // a shortest path in the spanner which ignores the direction of the edges, from s to t
     W cycle_of_non_spanner_edge(std::size_t ei, Cycle &cycle) const {
+        std::vector<std::pair<std::uint32_t, int>> numbers;
+        const W weight = cycle_numbers_of_non_spanner_edge(ei, numbers);
+        for (const auto &entry : numbers) {
+            cycle.emplace_back(_index.edge(entry.first), entry.second);
+        }
+        return weight;
+    }
+
+    // a shortest path in the spanner which ignores the direction of the edges, from s to t
+    W cycle_numbers_of_non_spanner_edge(std::size_t ei, std::vector<std::pair<std::uint32_t, int>> &cycle) const {
         const std::size_t s = _index.source_of(ei);
         const std::size_t t = _index.target_of(ei);
 
         // the edge itself, from its source to its target
-        cycle.emplace_back(_index.edge(ei), +1);
+        cycle.emplace_back(static_cast<std::uint32_t>(ei), +1);
         W weight = _weights[ei];
         if (s == t) {
             return weight; // a loop
@@ -264,7 +309,7 @@ private:
 
         // walk from t back to s, which is the opposite direction of the search
         for (std::size_t w = t; w != s; w = pred[w].other) {
-            cycle.emplace_back(_index.edge(pred[w].edge), -pred[w].sign);
+            cycle.emplace_back(static_cast<std::uint32_t>(pred[w].edge), -pred[w].sign);
             weight += _weights[pred[w].edge];
         }
         return weight;

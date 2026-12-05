@@ -168,6 +168,7 @@ set(
     "test_iso_detection.cpp"
     "test_certificate.cpp"
     "test_approx_weighted.cpp"
+    "test_approx_iso_bs.cpp"
     "test_weighted_signed_search.cpp"
     "test_sptrees_lookup.cpp"
     "test_lex_dijkstra.cpp"

@@ -40,6 +40,7 @@ int main(int argc, char *argv[]) {
                 ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file (one file for every process, with the rank as suffix)")
 #endif
             ("input-file", po::value<std::string>()->required(), "Input file (DIMACS format)")
+            ("k", po::value<int>(), "Compute a (2k-1)-approximate basis, for a positive integer k, using a spanner")
             ("combinations", po::value<std::size_t>()->default_value(0),
                     "Random combinations per node of the binary search, zero to choose from the error probability")
             ("error", po::value<double>()->default_value(1e-6), "Acceptable error probability, in (0,1)")
@@ -129,6 +130,26 @@ int main(int argc, char *argv[]) {
     double mcb_weight;
     const std::size_t combinations = vm["combinations"].as<std::size_t>();
     try {
+        if (vm.count("k")) {
+            if (vm["k"].as<int>() < 1) {
+                std::cerr << "Invalid value of k, must be a positive integer." << std::endl;
+                return EXIT_FAILURE;
+            }
+            const std::size_t k = static_cast<std::size_t>(vm["k"].as<int>());
+            if (world.rank() == 0) {
+                std::cout << "Using approximate MCB with a spanner, k = " << k << " (" << (2 * k - 1)
+                        << "-approximation), binary search for the spanner" << (parallel ? ", threads" : "") << std::endl;
+            }
+#ifdef PARMCB_HAVE_TBB
+            if (parallel) {
+                mcb_weight = parmcb::approx_mcb_sva_directed_iso_binary_search_tbb_mpi(graph,
+                        get(boost::edge_weight, graph), k, std::back_inserter(cycles), world, error, seed, 16,
+                        combinations);
+            } else
+#endif
+            mcb_weight = parmcb::approx_mcb_sva_directed_iso_binary_search_mpi(graph, get(boost::edge_weight, graph), k,
+                    std::back_inserter(cycles), world, error, seed, 16, combinations);
+        } else {
         if (world.rank() == 0) {
             std::cout << "Using MCB_SVA_DIRECTED_ISO_BINARY_SEARCH" << (parallel ? "_TBB" : "") << "_MPI" << std::endl;
         }
@@ -140,6 +161,7 @@ int main(int argc, char *argv[]) {
 #endif
         mcb_weight = parmcb::mcb_sva_directed_iso_binary_search_mpi(graph, get(boost::edge_weight, graph),
                 std::back_inserter(cycles), world, error, seed, 16, combinations);
+        }
     } catch (const std::exception &ex) {
         std::cerr << "Failed: " << ex.what() << std::endl;
         return EXIT_FAILURE;

@@ -233,6 +233,25 @@ deterministic: repeat with another seed if it rejects.
   process of rank 0 is the one which is used. The demos are `mcb-dimacs-mpi` with the same options and
   `mcb-directed-dimacs-mpi`.
 
+### Approximation algorithms with the binary search, and with MPI
+
+The binary search over the isometric cycles can be the exact algorithm for the spanner of the approximation
+algorithms: `approx_mcb_sva_iso_binary_search` for undirected graphs, and `approx_mcb_sva_directed_iso_binary_search`
+for directed ones, both with `_tbb` versions. They have the parameters `error`, `seed`, `block_size` and
+`combinations` of the binary search.
+
+All the approximation algorithms have MPI versions in `<parmcb/mpi/parmcb.hpp>`, which all the processes call with the
+same graph and parameters: `approx_mcb_sva_signed_tbb_mpi`, `approx_mcb_sva_fvs_trees_mpi`,
+`approx_mcb_sva_iso_trees_mpi`, `approx_mcb_sva_iso_binary_search_mpi` and the directed
+`approx_mcb_sva_directed_iso_binary_search_mpi`, with `_tbb_` versions of them which also use threads. The
+processes build the same spanner, compute its minimum cycle basis together with the MPI algorithm of the name, and
+divide the cycles of the edges which are not in the spanner among them. The cycles are output at the process of
+rank 0, in the order of the sequential algorithm, and all the processes return the weight, which is the one of the
+sequential algorithm. With the binary search the cycles are also the same as the ones of the sequential algorithm
+with the same seed. The cycles of the undirected algorithms are the same sets of edges, but the order of the edges
+inside a cycle is the one of a set of edges of the spanner, which depends on the memory. The demos `mcb-dimacs-mpi`
+and `mcb-directed-dimacs-mpi` have the option `--k`.
+
 ## Certificates of optimality
 
 The algorithms for undirected graphs which use the support vector approach can output a certificate that the basis has

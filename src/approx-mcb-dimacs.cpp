@@ -18,13 +18,14 @@
 
 #include <parmcb/config.hpp>
 #include <parmcb/parmcb.hpp>
+#include <parmcb/parmcb_approx_sva_signed_unweighted.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/wrappers.hpp>
 
 using namespace boost;
 namespace po = boost::program_options;
 
-#define USAGE "Computes a 2k-1 approximate minimum cycle basis of a weighted undirected graph given in DIMACS format."
+#define USAGE "Computes a 2k-1 approximate minimum cycle basis of a weighted undirected graph given in DIMACS format. Use --unweighted for graphs where all edges have the same length."
 
 template<typename Graph, typename WeightMap, typename CycleOutputIterator>
 auto create_algo(const po::variables_map& vm) {
@@ -85,6 +86,7 @@ int main(int argc, char *argv[]) {
                 ("help,h", "Help")
                 ("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")
                 ("k", po::value<int>()->default_value(2), "Affects the approximation factor (2k-1).")
+                ("unweighted", po::value<bool>()->default_value(false)->implicit_value(true), "Ignore the weights of the file and use length one for every edge, with an algorithm which is much faster for unweighted graphs. The other algorithm options are ignored")
                 ("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")
                 ("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")
                 ("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")
@@ -129,7 +131,8 @@ int main(int argc, char *argv[]) {
     parmcb::read_dimacs_from_file(fp, graph);
     fclose(fp);
 
-    if (parmcb::has_non_positive_weights(graph, get(boost::edge_weight, graph))) {
+    const bool unweighted = vm["unweighted"].as<bool>();
+    if (!unweighted && parmcb::has_non_positive_weights(graph, get(boost::edge_weight, graph))) {
         std::cerr << "Graph has negative or zero weight edges, aborting.." << std::endl;
         return EXIT_FAILURE;
     }
@@ -164,14 +167,31 @@ int main(int argc, char *argv[]) {
 #endif
 
 
-    typedef typename boost::property_traits<decltype(get(edge_weight, graph))>::value_type weight_type;
-    typedef std::function<weight_type(const graph_t&, const decltype(get(edge_weight, graph))&, std::size_t, std::back_insert_iterator<std::list<std::list<edge_descriptor>>>)> algo_type;
-    algo_type algo;
-    algo = create_algo<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(vm);
-
     boost::timer::cpu_timer timer;
     std::list<std::list<edge_descriptor>> cycles;
-    double mcb_weight = algo(graph, get(boost::edge_weight, graph), k, std::back_inserter(cycles));
+    double mcb_weight;
+    if (unweighted) {
+        if (vm["parallel"].as<bool>()) {
+#ifdef PARMCB_HAVE_TBB
+            std::cout << "Using APPROX_MCB_SVA_SIGNED_UNWEIGHTED_TBB" << std::endl;
+            mcb_weight = parmcb::approx_mcb_sva_signed_unweighted_tbb(graph, k, std::back_inserter(cycles));
+#else
+            std::cerr << "TBB not supported, bailing out." << std::endl;
+            return EXIT_FAILURE;
+#endif
+        } else {
+            std::cout << "Using APPROX_MCB_SVA_SIGNED_UNWEIGHTED" << std::endl;
+            mcb_weight = parmcb::approx_mcb_sva_signed_unweighted(graph, k, std::back_inserter(cycles));
+        }
+    } else {
+        typedef typename boost::property_traits<decltype(get(edge_weight, graph))>::value_type weight_type;
+        typedef std::function<weight_type(const graph_t&, const decltype(get(edge_weight, graph))&, std::size_t, std::back_insert_iterator<std::list<std::list<edge_descriptor>>>)> algo_type;
+        algo_type algo;
+        algo = create_algo<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(vm);
+
+
+        mcb_weight = algo(graph, get(boost::edge_weight, graph), k, std::back_inserter(cycles));
+    }
 
     timer.stop();
 

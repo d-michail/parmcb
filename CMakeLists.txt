@@ -64,6 +64,28 @@ include_directories(${PROJECT_SOURCE_DIR}/include ${PROJECT_BINARY_DIR}/include)
 
 option(PARMCB_LOGGING "PARMCB_LOGGING" OFF)
 option(PARMCB_INVARIANTS_CHECK "PARMCB_INVARIANTS_CHECK" ON)
+# Measurements of the phases and the operations of the algorithms, for experiments (see include/parmcb/profile.hpp).
+# Off by default: the library is then exactly the one without them.
+option(PARMCB_PROFILING "PARMCB_PROFILING" OFF)
+if(PARMCB_PROFILING)
+    find_package(Git QUIET)
+    set(PARMCB_GIT_COMMIT "unknown")
+    set(PARMCB_GIT_DIRTY "unknown")
+    if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+        execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=12 HEAD
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} OUTPUT_VARIABLE PARMCB_GIT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} OUTPUT_VARIABLE PARMCB_GIT_STATUS OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(PARMCB_GIT_STATUS STREQUAL "")
+            set(PARMCB_GIT_DIRTY "false")
+        else()
+            set(PARMCB_GIT_DIRTY "true")
+        endif()
+    endif()
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" PARMCB_BUILD_TYPE_UPPER)
+    set(PARMCB_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
+    string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${PARMCB_BUILD_TYPE_UPPER}}" PARMCB_BUILD_FLAGS)
+endif()
 
 set(PARMCB_HAVE_BOOST ${Boost_FOUND})
 set(PARMCB_HAVE_TBB ${TBB_FOUND})
@@ -143,6 +165,7 @@ set(
     "test_weighted_signed_search.cpp"
     "test_sptrees_lookup.cpp"
     "test_lex_dijkstra.cpp"
+    "test_profile.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})

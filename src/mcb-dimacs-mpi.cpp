@@ -72,7 +72,11 @@ int main(int argc, char *argv[])
         po::options_description desc(
             "Computes the minimum cycle basis of a weighted undirected graph given in DIMACS format");
         // @formatter:off
-        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")("input-file,I", po::value<std::string>(), "Input filename");
+        desc.add_options()("help,h", "Help")("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
+#ifdef PARMCB_PROFILING
+                ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file (one file for every process, with the rank as suffix)")
+#endif
+                ("input-file,I", po::value<std::string>(), "Input filename");
         // @formatter:on
         po::positional_options_description pos_desc;
         pos_desc.add("input-file", 1);
@@ -155,11 +159,25 @@ int main(int argc, char *argv[])
     algo_type algo;
     algo = create_algo<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(vm);
 
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile")) {
+        parmcb::profile::reset();
+        parmcb::profile::set_command_line(argc, argv);
+        parmcb::profile::set_info("vertices", static_cast<std::uint64_t>(num_vertices(graph)));
+        parmcb::profile::set_info("edges", static_cast<std::uint64_t>(num_edges(graph)));
+    }
+#endif
     boost::timer::cpu_timer timer;
     std::list<std::list<edge_descriptor>> cycles;
     double mcb_weight = algo(graph, get(boost::edge_weight, graph), std::back_inserter(cycles), world);
 
     timer.stop();
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile") && !parmcb::profile::write_rank(vm["profile"].as<std::string>(), world.rank())) {
+        std::cerr << "Cannot write the profile file." << std::endl;
+        return EXIT_FAILURE;
+    }
+#endif
 
     if (world.rank() == 0)
     {

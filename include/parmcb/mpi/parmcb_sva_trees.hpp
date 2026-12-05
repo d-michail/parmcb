@@ -30,6 +30,7 @@
 #include <parmcb/detail/fvs.hpp>
 #include <parmcb/detail/cycles.hpp>
 #include <parmcb/detail/support_update.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/mpi/sptrees.hpp>
 
@@ -44,6 +45,10 @@ namespace parmcb {
         typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
         boost::mpi::timer total_timer;
+        PARMCB_PHASE(phase_total, PHASE_TOTAL);
+        PARMCB_PHASE(phase_index, PHASE_INDEX);
+        PARMCB_INFO("mpi_rank", static_cast<std::uint64_t>(world.rank()));
+        PARMCB_INFO("mpi_size", static_cast<std::uint64_t>(world.size()));
 
         /*
          * Index the graph
@@ -66,6 +71,9 @@ namespace parmcb {
                 support.push_back(SpVecGF2<std::size_t> { i });
             }
         });
+
+        PARMCB_PHASE_END(phase_index);
+        PARMCB_PHASE(phase_setup, PHASE_SETUP);
 
         /**
          * Scatter candidate cycles
@@ -104,10 +112,14 @@ namespace parmcb {
                 }
                 chunks.push_back(chunk);
             }
+            PARMCB_PHASE(phase_scatter, PHASE_MPI_SCATTER);
             boost::mpi::scatter(world, chunks, candidate_cycles, 0);
+            PARMCB_PHASE_END(phase_scatter);
         } else {
+            PARMCB_PHASE(phase_scatter, PHASE_MPI_SCATTER);
             boost::mpi::scatter(world, std::vector<std::vector<SerializableCandidateCycle<Graph>>> { },
                     candidate_cycles, 0);
+            PARMCB_PHASE_END(phase_scatter);
         }
 
 #ifdef PARMCB_LOGGING
@@ -174,6 +186,8 @@ namespace parmcb {
         }
         ShortestOddCycleLookup<Graph, WeightMap, ParallelUsingTBB> cycle_lookup(g, weight_map, trees, cycles,
                 sorted_cycles);
+        PARMCB_COUNT(COUNTER_CANDIDATES, cycles.size());
+        PARMCB_PHASE_END(phase_setup);
 
         /*
          * Main loop
@@ -188,12 +202,18 @@ namespace parmcb {
 
             // broadcast support vector
             if (world.rank() == 0) {
+                PARMCB_PHASE(phase_heuristic, PHASE_HEURISTIC);
                 sva_updater.min_support_heuristic(k);
+                PARMCB_PHASE_END(phase_heuristic);
+                PARMCB_PHASE(phase_broadcast, PHASE_MPI_BROADCAST);
                 boost::mpi::broadcast(world, support[k], 0);
+                PARMCB_PHASE_END(phase_broadcast);
             } else {
+                PARMCB_PHASE(phase_broadcast, PHASE_MPI_BROADCAST);
                 SpVecGF2<std::size_t> received;
                 boost::mpi::broadcast(world, received, 0);
                 support[k] = received;
+                PARMCB_PHASE_END(phase_broadcast);
             }
 
             //std::cout << "Rank " << world.rank() << " has support = " << support[k] << std::endl;
@@ -201,7 +221,9 @@ namespace parmcb {
             std::set<Edge> signed_edges;
             convert_edges(support[k], std::inserter(signed_edges, signed_edges.end()), forest_index);
 
+            PARMCB_PHASE(phase_search, PHASE_SEARCH);
             std::tuple<std::set<Edge>, WeightType, bool> best_local_cycle = cycle_lookup(signed_edges);
+            PARMCB_PHASE_END(phase_search);
 
             std::vector<typename ForestIndex<Graph>::size_type> best_local_cycle_as_indices;
             convert_edges(std::get<0>(best_local_cycle),
@@ -210,22 +232,30 @@ namespace parmcb {
                     std::get<1>(best_local_cycle), std::get<2>(best_local_cycle));
             SerializableMinOddCycle<Graph, WeightMap> global_min_odd_cycle;
 
+            PARMCB_PHASE(phase_reduce, PHASE_MPI_REDUCE);
             boost::mpi::reduce(world, local_min_odd_cycle, global_min_odd_cycle,
                     SerializableMinOddCycleMinOp<Graph, WeightMap>(), 0);
+            PARMCB_PHASE_END(phase_reduce);
 
             if (world.rank() == 0) {
+                PARMCB_PHASE(phase_update, PHASE_SUPPORT_UPDATE);
                 std::set<std::size_t> cyclek;
                 for (std::size_t e : global_min_odd_cycle.edges) {
                     cyclek.insert(e);
                 }
                 sva_updater.update(k, cyclek);
+                PARMCB_PHASE_END(phase_update);
+                PARMCB_PHASE(phase_output, PHASE_OUTPUT);
 
                 std::list<Edge> cyclek_edgelist;
                 convert_edges(global_min_odd_cycle.edges, std::inserter(cyclek_edgelist, cyclek_edgelist.end()),
                         forest_index);
                 mcb_weight += global_min_odd_cycle.weight;
                 *out++ = cyclek_edgelist;
+                PARMCB_PHASE_END(phase_output);
             }
+            PARMCB_COUNT(COUNTER_ITERATIONS, 1);
+            PARMCB_ITERATION();
         }
 
 #ifdef PARMCB_LOGGING

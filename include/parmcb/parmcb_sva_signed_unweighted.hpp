@@ -19,6 +19,7 @@
 #include <boost/graph/graph_traits.hpp>
 
 #include <parmcb/config.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/detail/directed_index.hpp>
 #include <parmcb/detail/directed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
@@ -36,6 +37,8 @@ namespace detail {
 
 template<bool Parallel, class Graph, class CycleOutputIterator>
 std::size_t mcb_sva_signed_unweighted_impl(const Graph &g, CycleOutputIterator out) {
+    PARMCB_PHASE(phase_total, PHASE_TOTAL);
+    PARMCB_PHASE(phase_index, PHASE_INDEX);
     DirectedIndex<Graph> index(g);
     const std::size_t n = index.num_vertices();
     const std::size_t m = index.num_edges();
@@ -47,14 +50,18 @@ std::size_t mcb_sva_signed_unweighted_impl(const Graph &g, CycleOutputIterator o
         support.emplace_back(k);
     }
     SupportVectorUpdater<std::vector<SpVecGF2<std::size_t>>, Parallel> updater(support);
+    PARMCB_PHASE_END(phase_index);
 
     // position of every edge in the support vector, NOT_SIGNED if the edge is not in it
     std::vector<std::uint32_t> rank(m, UnweightedSignedBfs::NOT_SIGNED);
 
     std::size_t total = 0;
     for (std::size_t k = 0; k < csd; k++) {
+        PARMCB_PHASE(phase_heuristic, PHASE_HEURISTIC);
         updater.min_support_heuristic(k);
+        PARMCB_PHASE_END(phase_heuristic);
 
+        PARMCB_PHASE(phase_search, PHASE_SEARCH);
         std::vector<std::size_t> signed_edges;
         for (auto it = support[k].begin(); it != support[k].end(); ++it) {
             signed_edges.push_back(index.edge_of_coordinate(*it));
@@ -116,7 +123,10 @@ std::size_t mcb_sva_signed_unweighted_impl(const Graph &g, CycleOutputIterator o
             throw std::logic_error("no odd cycle found");
         }
 
+        PARMCB_PHASE_END(phase_search);
+
         // update the support vectors, and output the cycle
+        PARMCB_PHASE(phase_update, PHASE_SUPPORT_UPDATE);
         std::set<std::size_t> cycle_coordinates;
         std::list<typename boost::graph_traits<Graph>::edge_descriptor> cycle;
         for (const auto &we : best.walk) {
@@ -127,12 +137,17 @@ std::size_t mcb_sva_signed_unweighted_impl(const Graph &g, CycleOutputIterator o
             cycle.push_back(index.edge(we.first));
         }
         updater.update(k, cycle_coordinates);
+        PARMCB_PHASE_END(phase_update);
+        PARMCB_PHASE(phase_output, PHASE_OUTPUT);
         total += best.walk.size();
         *out++ = std::move(cycle);
 
         for (std::size_t e : signed_edges) {
             rank[e] = UnweightedSignedBfs::NOT_SIGNED;
         }
+        PARMCB_PHASE_END(phase_output);
+        PARMCB_COUNT(COUNTER_ITERATIONS, 1);
+        PARMCB_ITERATION();
     }
     return total;
 }

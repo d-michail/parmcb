@@ -22,6 +22,7 @@
 #include <boost/property_map/property_map.hpp>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/detail/util.hpp>
 
 /**
@@ -297,6 +298,8 @@ typename WeightedSignedGraph<Graph, WeightMap>::Result WeightedSignedGraph<Graph
     const parmcb::detail::closed_plus<WeightType> combine;
     const Result not_found = std::make_tuple(std::set<Edge> { }, distance_inf, false);
 
+    PARMCB_LOCAL_COUNTERS(counters);
+    PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
     auto &impl = *ws._impl;
     if (++impl.stamp == 0) {
         // the stamp wrapped around, forget everything which is marked
@@ -320,6 +323,7 @@ typename WeightedSignedGraph<Graph, WeightMap>::Result WeightedSignedGraph<Graph
         side.seen[side.source] = stamp;
         side.dist[side.source] = WeightType();
         side.heap.push(side.source);
+        PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_PUSHES, 1);
     }
 
     // the frontier which is scanned, and the other one, which are swapped after every scan
@@ -346,6 +350,8 @@ typename WeightedSignedGraph<Graph, WeightMap>::Result WeightedSignedGraph<Graph
         const WeightType d_u = frontier.dist[signed_u];
         const std::size_t u = signed_u >> 1;
         const std::size_t u_sign = signed_u & 1;
+        PARMCB_LOCAL_COUNT(counters, COUNTER_FRONTIER_SCANS, 1);
+        PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, _index.arcs(u).size());
 
         if (use_limit && !compare(d_u, limit)) {
             // reached limit
@@ -379,12 +385,14 @@ typename WeightedSignedGraph<Graph, WeightMap>::Result WeightedSignedGraph<Graph
                     frontier.pred_node[signed_w] = static_cast<std::uint32_t>(signed_u);
                     frontier.pred_edge[signed_w] = static_cast<std::uint32_t>(arc.edge);
                     frontier.heap.push(signed_w);
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_PUSHES, 1);
                 } else if (compare(c, frontier.dist[signed_w])) {
                     // already reached
                     frontier.dist[signed_w] = c;
                     frontier.pred_node[signed_w] = static_cast<std::uint32_t>(signed_u);
                     frontier.pred_edge[signed_w] = static_cast<std::uint32_t>(arc.edge);
                     frontier.heap.update(signed_w);
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_UPDATES, 1);
                 }
             }
 

@@ -22,6 +22,7 @@
 #include <boost/property_map/property_map.hpp>
 
 #include <parmcb/config.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/detail/directed_index.hpp>
 #include <parmcb/detail/dir_cycles_dijkstra.hpp>
 #include <parmcb/detail/directed_level_dijkstra.hpp>
@@ -115,6 +116,7 @@ DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost
     DirectedRun<Edge, W> run;
     const std::size_t d = index.cycle_space_dimension();
 
+    PARMCB_PHASE(phase_setup, PHASE_SETUP);
     /*
      * Support vectors, over the coordinates of non-forest edges.
      */
@@ -127,11 +129,13 @@ DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost
 
     std::vector<P> x(index.num_edges(), 0);
     std::vector<std::pair<std::size_t, int>> cycle;
+    PARMCB_PHASE_END(phase_setup);
 
     for (std::size_t i = 0; i < d; i++) {
         /*
          * Shortest cycle not orthogonal to support[i]
          */
+        PARMCB_PHASE(phase_search, PHASE_SEARCH);
         for (auto it = support[i].begin(); it != support[i].end(); ++it) {
             x[index.edge_of_coordinate(boost::get<0>(*it))] = boost::get<1>(*it);
         }
@@ -143,9 +147,11 @@ DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost
             x[index.edge_of_coordinate(boost::get<0>(*it))] = 0;
         }
 
+        PARMCB_PHASE_END(phase_search);
         if (!found) {
             return run; // bad prime made the support vector vanish
         }
+        PARMCB_PHASE(phase_update, PHASE_SUPPORT_UPDATE);
 
         /*
          * The cycle as a vector over the non-forest coordinates.
@@ -182,17 +188,24 @@ DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost
         for_each_index<Kernel::parallel>(i + 1, d, [&](std::size_t j) {
             const P c = (support[j] * b) % p;
             if (c != 0) {
+                PARMCB_COUNT(COUNTER_SUPPORT_UPDATES, 1);
                 const P factor = (p - (c * s_inv) % p) % p;
                 support[j] += si * factor;
             }
         });
 
+        PARMCB_PHASE_END(phase_update);
+
+        PARMCB_PHASE(phase_output, PHASE_OUTPUT);
         std::list<std::pair<Edge, int>> out_cycle;
         for (const auto &ce : cycle) {
             out_cycle.emplace_back(index.edge(ce.first), ce.second);
         }
         run.cycles.push_back(std::move(out_cycle));
         run.weight += cycle_weight;
+        PARMCB_PHASE_END(phase_output);
+        PARMCB_COUNT(COUNTER_ITERATIONS, 1);
+        PARMCB_ITERATION();
     }
 
     run.success = true;
@@ -218,8 +231,11 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(
         const WeightMap &weight_map, CycleOutputIterator out, const P &p) {
     validate_prime(p);
 
+    PARMCB_PHASE(phase_total, PHASE_TOTAL);
+    PARMCB_PHASE(phase_index, PHASE_INDEX);
     DirectedIndex<Graph> index(g);
     auto weights = checked_weights(index, weight_map);
+    PARMCB_PHASE_END(phase_index);
 
     auto run = mcb_sva_directed_run<Graph, WeightMap, P, Kernel>(index, weights, p, Kernel());
     if (!run.success) {
@@ -277,9 +293,12 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(
         throw std::invalid_argument("error probability must be in (0,1)");
     }
 
+    PARMCB_PHASE(phase_total, PHASE_TOTAL);
+    PARMCB_PHASE(phase_index, PHASE_INDEX);
     DirectedIndex<Graph> index(g);
     const std::size_t d = index.cycle_space_dimension();
     auto weights = checked_weights(index, weight_map);
+    PARMCB_PHASE_END(phase_index);
     if (d == 0) {
         return W();
     }

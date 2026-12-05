@@ -182,6 +182,51 @@ mpirun --map-by ppr:1:node:pe=8 -np 4 mcb-dimacs-mpi -I graph.gr
 
 The tests of the MPI algorithms are programs for `mpirun`, which `ctest` starts with 1, 2, 3, 4 and 7 processes.
 
+## Measurements for experiments
+
+The library can record how long the parts of an algorithm take, and how many operations they do. This is meant for
+experiments, so it is **off by default**: without it every measurement point expands to nothing, and the compiled
+code is the same as the one of a build which does not have them (we compared the generated assembly of the main
+algorithms for undirected and directed graphs, and it is identical). To enable it configure with
+
+```
+cmake -DCMAKE_BUILD_TYPE=Release -DPARMCB_PROFILING=ON ..
+```
+
+The demos then have the option `--profile FILE`, which writes a JSON file. With `mcb-dimacs-mpi` every process writes
+its own file, with the rank as a suffix, for example `FILE.rank3`. In your own code
+
+```
+parmcb::profile::reset();
+parmcb::profile::set_info("graph", "w600.gr");
+parmcb::mcb_sva_iso_trees(g, weight_map, out);
+parmcb::profile::write("run.json");
+```
+
+The file has the following parts.
+
+* `phases`: the wall clock seconds and the number of calls of `total`, `index`, `setup` (the shortest path trees and the
+  candidate cycles, or the search graph), `heuristic` (the choice of the support vector), `search`, `support_update`,
+  `output`, and for MPI `mpi_scatter`, `mpi_broadcast` and `mpi_reduce`. For the algorithms with trees `search` contains
+  `parity_update` and `candidate_scan`. A phase is timed by the thread which runs the main loop, so with threads it is
+  the elapsed time and not the sum of the times of the threads. The phases do not overlap, except for the ones inside
+  `search`, and `total`, which contains all of them. The randomized directed algorithms repeat the main loop, and the
+  times of all the repetitions are added up.
+* `counters`: operations which do not depend on the machine, for example `arcs_scanned`, `queue_pushes`,
+  `trees_built` and `candidates_scanned`. With threads the numbers of a search which stops early can differ between
+  runs, because the threads share the best weight found so far.
+* `iteration_seconds`: for every iteration of the main loop, the seconds of every phase, with the names of the columns
+  in `iteration_columns`. Use `write(file, false)` to leave it out of a large run.
+* `environment`: what is needed to repeat the experiment, namely the compiler and its flags, the git commit and whether
+  the working tree had changes, the number of threads of TBB, the number of processors which the process is allowed
+  to use (an MPI launcher which binds the process to a core shows up here), the host and the time.
+* `info`: the command line, the graph, and whatever you set with `set_info`.
+
+The cost when it is enabled is small. On a graph with 600 vertices and 1800 edges we measured a difference of at most
+about 1% for the algorithms for undirected graphs, and 5% for the directed algorithm, which counts the changed support
+vectors inside its parallel loop. The measurement points are not inside the innermost loops: the searches add to local
+variables, which are added to the counters once when the search ends.
+
 ## Examples
 
 See [examples/README](examples/README.md) for a few basic examples to get you started.

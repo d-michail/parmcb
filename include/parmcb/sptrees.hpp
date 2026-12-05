@@ -355,6 +355,7 @@ namespace parmcb {
                     parmcb::detail::VertexIndexFunctor<Graph, std::tuple<bool, Edge> >(pred, _index_map));
 
             lex_dijkstra_fast(_g, _weight_map, _source, dist_map, pred_map);
+            PARMCB_COUNT(COUNTER_TREES_BUILT, 1);
 
             // create tree nodes and mapping
             VertexIt vi, viend;
@@ -732,13 +733,18 @@ namespace parmcb {
         std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(const std::set<Edge> &edges,
                 typename std::enable_if<!is_tbb_enabled>::type* = 0) {
 
+            PARMCB_PHASE(phase_parity, PHASE_PARITY_UPDATE);
             for (std::size_t i = 0; i < trees.size(); i++) {
                 (*trees[i]).update_parities(signed_flags);
             }
+            PARMCB_PHASE_END(phase_parity);
 
             std::tuple<std::set<Edge>, WeightType, bool> min;
 
+            PARMCB_PHASE(phase_scan, PHASE_CANDIDATE_SCAN);
+            PARMCB_LOCAL_COUNTERS(counters);
             for (const CandidateCycle<Graph, WeightMap> &c : cycles) {
+                PARMCB_LOCAL_COUNT(counters, COUNTER_CANDIDATES_SCANNED, 1);
                 std::tuple<std::set<Edge>, WeightType, bool> cc = candidate_cycle_builder(trees, c, signed_flags,
                         std::get<2>(min), std::get<1>(min));
 
@@ -763,12 +769,15 @@ namespace parmcb {
         std::tuple<std::set<Edge>, WeightType, bool> compute_shortest_odd_cycle(const std::set<Edge> &edges,
                 typename std::enable_if<is_tbb_enabled>::type* = 0) {
 
+            PARMCB_PHASE(phase_parity, PHASE_PARITY_UPDATE);
             tbb::parallel_for(tbb::blocked_range<std::size_t>(0, trees.size()),
                     [&](const tbb::blocked_range<std::size_t> &r) {
                         for (std::size_t i = r.begin(); i != r.end(); ++i) {
                             (*trees[i]).update_parities(signed_flags);
                         }
                     });
+            PARMCB_PHASE_END(phase_parity);
+            PARMCB_PHASE(phase_scan, PHASE_CANDIDATE_SCAN);
 
             std::less<WeightType> compare = std::less<WeightType>();
             typedef std::tuple<std::set<Edge>, WeightType, bool> cycle_t;
@@ -790,6 +799,8 @@ namespace parmcb {
             return tbb::parallel_reduce(tbb::blocked_range<std::size_t>(0, cycles.size()),
                     std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                     [&](tbb::blocked_range<std::size_t> r, auto running_min) {
+                        PARMCB_LOCAL_COUNTERS(counters);
+                        PARMCB_LOCAL_COUNT(counters, COUNTER_CANDIDATES_SCANNED, r.end() - r.begin());
                         for (std::size_t i = r.begin(); i < r.end(); i++) {
                             const CandidateCycle<Graph, WeightMap> &c = cycles[i];
                             auto cc = candidate_cycle_builder(trees, c, signed_flags, std::get<2>(running_min),

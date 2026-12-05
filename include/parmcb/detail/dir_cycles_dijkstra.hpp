@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/detail/directed_search.hpp>
 
 namespace parmcb {
@@ -91,10 +92,12 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
      */
     auto search_range = [&](std::size_t begin, std::size_t end) {
         DirectedCandidate<W> best;
+        PARMCB_LOCAL_COUNTERS(counters);
         std::vector<Label> first(n), second(n);
         std::vector<char> settled(n);
 
         for (std::size_t s = begin; s < end; s++) {
+            PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
             std::fill(first.begin(), first.end(), Label());
             std::fill(second.begin(), second.end(), Label());
 
@@ -113,6 +116,8 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
                     if (settled[u])
                         continue;
                     settled[u] = 1;
+
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(u).size());
 
                     for (const auto &arc : index.arcs(u)) {
                         const std::size_t y = arc.other;
@@ -144,6 +149,7 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
                 for (std::size_t y = 0; y < n; y++) {
                     if (y == s || !first[y].reached)
                         continue;
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(y).size());
                     for (const auto &back : index.arcs(y)) {
                         // back is a traversal y -> w, the path uses it in the other direction
                         const std::size_t w = back.other;
@@ -178,6 +184,8 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
                         continue;
                     settled[v] = 1;
 
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(v).size());
+
                     for (const auto &arc : index.arcs(v)) {
                         const std::size_t y = arc.other;
                         if (y == s || settled[y] || !first[y].reached)
@@ -204,6 +212,7 @@ bool shortest_nonorthogonal_cycle_pair_paths(const DirectedIndex<Graph> &index, 
             /*
              * Close the paths with an edge u -> s
              */
+            PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(s).size());
             for (const auto &arc : index.arcs(s)) {
                 if (arc.sign != -1)
                     continue; // only edges having s as target, each edge is considered once

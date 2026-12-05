@@ -373,11 +373,13 @@ TEST_CASE("shortest path tree: the pruned tree keeps the paths to the vertices a
             if (rng() % 2)
                 signed_edges.insert(*it);
         }
-        tree.prepare_parity_update([&ids](const Edge &e) { return ids.at(e); });
-        std::vector<std::uint8_t> flags(ids.size(), 0);
+        std::vector<std::shared_ptr<Tree>> one_tree = { std::make_shared<Tree>(tree) };
+        parmcb::FlatParityForest<Graph, property_map<Graph, edge_weight_t>::type> forest(one_tree, [&ids](const Edge &e) { return ids.at(e); }, ids.size());
+        // one more flag, which is never set
+        std::vector<std::uint8_t> flags(ids.size() + 1, 0);
         for (const Edge &e : signed_edges)
             flags[ids.at(e)] = 1;
-        tree.update_parities(flags);
+        forest.update(flags);
         for (std::size_t v : expected) {
             auto node = tree.node(vertex(v, g));
             bool parity = false;
@@ -387,7 +389,7 @@ TEST_CASE("shortest path tree: the pruned tree keeps the paths to the vertices a
                 x = opposite(node->pred(), x, g);
                 node = tree.node(x);
             }
-            CHECK(tree.node(vertex(v, g))->parity() == parity);
+            CHECK(forest.parity(one_tree[0]->node(vertex(v, g))->flat_index()) == parity);
         }
     }
 }

@@ -214,7 +214,7 @@ SPDX-License-Identifier: BSL-1.0
 
 ## Author
 
-(C) Copyright 2019-2023, by Dimitrios Michail
+(C) Copyright 2019-2026, by Dimitrios Michail
 
 
 

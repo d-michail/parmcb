@@ -83,6 +83,7 @@ set(
     "mcb-dimacs.cpp"
     "approx-mcb-dimacs.cpp"
     "collection-stats-dimacs.cpp"
+    "mcb-directed-dimacs.cpp"
 )
 foreach(demosourcefile ${DEMO_SOURCES})
     string(REPLACE ".cpp" "" demoname ${demosourcefile})
@@ -121,6 +122,7 @@ set(
     TEST_SOURCES
     "test_fp.cpp"
     "test_forest_index.cpp"
+    "test_as_undirected_dijkstra.cpp"
     "test_spvecfp.cpp"
     "test_fvs.cpp"
     "test_mcb.cpp"
@@ -130,6 +132,8 @@ set(
     "test_mcb_self_loops.cpp"
     "test_approx_mcb.cpp"
     "test_approx_mcb1.cpp"
+    "test_dir_mcb.cpp"
+    "test_mcb_directed.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})
@@ -144,9 +148,9 @@ foreach(testsourcefile ${TEST_SOURCES})
 endforeach(testsourcefile ${TEST_SOURCES})
 
 if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
-   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-dimacs-mpi")
+   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-dimacs-mpi")
 else()
-   set(INSTALL_TARGETS "parmcb" "mcb-dimacs")
+   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs")
 endif()
 
 install(TARGETS ${INSTALL_TARGETS}

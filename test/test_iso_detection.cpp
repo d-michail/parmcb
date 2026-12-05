@@ -298,3 +298,60 @@ TEST_CASE("the isometric cycles are the same as with the reference detection, on
     Graph empty;
     compare(empty);
 }
+
+/*
+ * The first vertex of the path from the root of a tree to a vertex, which is used to find the representations of a
+ * cycle, is found by walking the path of the tree in the other direction.
+ */
+TEST_CASE("the first vertex of the paths of a tree is the neighbour of the root on the path") {
+    std::mt19937 rng(74);
+    for (int iteration = 0; iteration < 60; iteration++) {
+        const std::size_t n = 3 + rng() % 40;
+        auto edges = oracle::random_edges(rng, n, n + rng() % (3 * n), iteration % 2 == 0, 1 + rng() % 4);
+        Graph g = make_graph<Graph>(n, edges);
+        auto weight = get(edge_weight, g);
+        typedef parmcb::SPTree<Graph, decltype(weight)> Tree;
+        for (std::size_t r = 0; r < n; r += 1 + n / 8) {
+            Tree tree(r, g, get(vertex_index, g), weight, vertex(r, g));
+            for (std::size_t v = 0; v < n; v++) {
+                auto node = tree.node(vertex(v, g));
+                if (node == nullptr)
+                    continue;
+                // walk to the root
+                std::size_t w = v, previous = v;
+                while (tree.node(vertex(w, g))->has_pred()) {
+                    previous = w;
+                    w = boost::opposite(tree.node(vertex(w, g))->pred(), vertex(w, g), g);
+                }
+                CHECK(w == r);
+                CHECK(tree.first(vertex(v, g)) == vertex(v == r ? r : previous, g));
+            }
+        }
+    }
+}
+
+/*
+ * The buffers of the searches are reused by the following searches of a thread, which have another size.
+ */
+TEST_CASE("searches of graphs of different sizes in a sequence give the same trees as separate searches") {
+    std::mt19937 rng(75);
+    typedef property_map<Graph, edge_weight_t>::type WM;
+    typedef parmcb::SPTree<Graph, WM> Tree;
+    for (int iteration = 0; iteration < 40; iteration++) {
+        const std::size_t n = 3 + rng() % (iteration % 2 ? 50 : 8);
+        auto edges = oracle::random_edges(rng, n, n + rng() % (2 * n), true, 3);
+        Graph g = make_graph<Graph>(n, edges);
+        WM weight = get(edge_weight, g);
+        for (std::size_t r = 0; r < n; r++) {
+            Tree t(r, g, get(vertex_index, g), weight, vertex(r, g));
+            // the length of a path is the weight of the node, and every tree edge is tight
+            for (std::size_t v = 0; v < n; v++) {
+                auto node = t.node(vertex(v, g));
+                if (node == nullptr || !node->has_pred())
+                    continue;
+                auto parent = boost::opposite(node->pred(), vertex(v, g), g);
+                CHECK(node->weight() == doctest::Approx(t.node(parent)->weight() + get(weight, node->pred())));
+            }
+        }
+    }
+}

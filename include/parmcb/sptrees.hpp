@@ -365,13 +365,11 @@ namespace parmcb {
                 auto p = boost::get(pred_map, v);
 
                 if (v == _source) {
-                    _tree_node_map[vindex] = std::shared_ptr<SPNode<Graph, WeightMap>>(
-                            new SPNode<Graph, WeightMap>(v, dist[vindex]));
+                    _tree_node_map[vindex] = std::make_shared<SPNode<Graph, WeightMap>>(v, dist[vindex]);
                     _root = _tree_node_map[vindex];
                 } else if (std::get<0>(p)) {
                     Edge e = std::get<1>(p);
-                    _tree_node_map[vindex] = std::shared_ptr<SPNode<Graph, WeightMap>>(
-                            new SPNode<Graph, WeightMap>(v, dist[vindex], e));
+                    _tree_node_map[vindex] = std::make_shared<SPNode<Graph, WeightMap>>(v, dist[vindex], e);
                 }
             }
 
@@ -393,27 +391,19 @@ namespace parmcb {
         }
 
         void compute_first_in_path() {
-            std::stack<SPSubtree<Graph, WeightMap, Vertex>> stack;
-            stack.emplace(_source, _root);
+            // raw pointers, as copies of shared pointers are atomic operations
+            std::vector<std::pair<SPNode<Graph, WeightMap>*, Vertex>> stack;
+            stack.emplace_back(_root.get(), _source);
 
             while (!stack.empty()) {
-                SPSubtree<Graph, WeightMap, Vertex> r = stack.top();
-                stack.pop();
-
-                if (r.root == _root) {
-                    auto v = r.root->vertex();
-                    auto vindex = _index_map[v];
-                    _first_in_path[vindex] = v;
-                    for (auto c : r.root->children()) {
-                        stack.emplace(SPSubtree<Graph, WeightMap, Vertex> { static_cast<Vertex>(c->vertex()), c });
-                    }
-                } else {
-                    auto v = r.root->vertex();
-                    auto vindex = _index_map[v];
-                    _first_in_path[vindex] = r.info;
-                    for (auto c : r.root->children()) {
-                        stack.emplace(SPSubtree<Graph, WeightMap, Vertex> { static_cast<Vertex>(r.info), c });
-                    }
+                const auto top = stack.back();
+                stack.pop_back();
+                SPNode<Graph, WeightMap> *node = top.first;
+                const Vertex v = node->vertex();
+                _first_in_path[_index_map[v]] = node == _root.get() ? v : top.second;
+                for (const auto &c : node->children()) {
+                    // the first vertex of a child of the root is the child itself
+                    stack.emplace_back(c.get(), node == _root.get() ? c->vertex() : top.second);
                 }
             }
         }

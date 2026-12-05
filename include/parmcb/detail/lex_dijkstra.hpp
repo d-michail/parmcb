@@ -322,7 +322,20 @@ namespace parmcb {
         PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
         const auto index_map = boost::get(boost::vertex_index, g);
         const std::size_t n = boost::num_vertices(g);
-        std::vector<Vertex> vertex_of(n);
+
+        // The buffers are reused by the searches of a thread, as allocating a path for every vertex is costly. The
+        // paths keep their capacity.
+        struct Workspace {
+            std::vector<Vertex> vertex_of;
+            std::vector<DistanceType> dist;
+            std::vector<std::size_t> edge_count;
+            std::vector<std::vector<std::uint32_t>> path_vertices;
+            std::vector<std::uint8_t> reached;
+            std::vector<std::uint32_t> candidate;
+        };
+        static thread_local Workspace workspace;
+        std::vector<Vertex> &vertex_of = workspace.vertex_of;
+        vertex_of.resize(n);
         {
             typename boost::graph_traits<Graph>::vertex_iterator vi, viend;
             for (boost::tie(vi, viend) = boost::vertices(g); vi != viend; ++vi)
@@ -331,10 +344,19 @@ namespace parmcb {
         const parmcb::detail::closed_plus<DistanceType> combine;
 
         // the label of every vertex
-        std::vector<DistanceType> dist(n);
-        std::vector<std::size_t> edge_count(n, 0);
-        std::vector<std::vector<std::uint32_t>> path_vertices(n);
-        std::vector<std::uint8_t> reached(n, 0);
+        std::vector<DistanceType> &dist = workspace.dist;
+        std::vector<std::size_t> &edge_count = workspace.edge_count;
+        std::vector<std::vector<std::uint32_t>> &path_vertices = workspace.path_vertices;
+        std::vector<std::uint8_t> &reached = workspace.reached;
+        dist.resize(n);
+        edge_count.assign(n, 0);
+        if (path_vertices.size() < n) {
+            path_vertices.resize(n);
+        }
+        for (std::size_t i = 0; i < n; i++) {
+            path_vertices[i].clear();
+        }
+        reached.assign(n, 0);
 
         auto less = [&](std::size_t a, std::size_t b) {
             if (dist[a] < dist[b])
@@ -349,7 +371,7 @@ namespace parmcb {
         parmcb::detail::LexHeap<decltype(less)> queue(n, less);
 
         // the vertices of the path to a vertex w through u, in a buffer which is reused
-        std::vector<std::uint32_t> candidate;
+        std::vector<std::uint32_t> &candidate = workspace.candidate;
         auto make_candidate = [&](std::size_t u, std::size_t w) {
             candidate = path_vertices[u];
             candidate.insert(std::lower_bound(candidate.begin(), candidate.end(), static_cast<std::uint32_t>(w)),

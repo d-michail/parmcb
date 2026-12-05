@@ -227,7 +227,7 @@ std::vector<typename boost::property_traits<WeightMap>::value_type> checked_weig
 }
 
 template<class Kernel, class Graph, class WeightMap, class CycleOutputIterator, class P>
-typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(const Graph &g,
+typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime_impl(const Graph &g,
         const WeightMap &weight_map, CycleOutputIterator out, const P &p) {
     validate_prime(p);
 
@@ -245,6 +245,15 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(
         *out++ = std::move(c);
     }
     return run.weight;
+}
+
+/**
+ * The algorithm with a prime of the user, which may be of an unsigned type, see ArithmeticPrime.
+ */
+template<class Kernel, class Graph, class WeightMap, class CycleOutputIterator, class P>
+typename boost::property_traits<WeightMap>::value_type mcb_directed_fixed_prime(const Graph &g,
+        const WeightMap &weight_map, CycleOutputIterator out, const P &p) {
+    return mcb_directed_fixed_prime_impl<Kernel>(g, weight_map, out, ArithmeticPrime<P>::convert(p));
 }
 
 /**
@@ -308,8 +317,9 @@ typename boost::property_traits<WeightMap>::value_type mcb_directed_monte_carlo(
      * in the requested integer type use that type, which is the fastest. Otherwise compute with 128-bit
      * integers. The prime chosen is the same in both cases, hence also the result.
      */
-    auto best = desired_prime_range_fits<P>(d) ?
-            mcb_directed_monte_carlo_with<Kernel, Graph, WeightMap, P>(index, weights, error, seed) :
+    typedef typename ArithmeticPrime<P>::type SignedP;
+    auto best = desired_prime_range_fits<SignedP>(d) ?
+            mcb_directed_monte_carlo_with<Kernel, Graph, WeightMap, SignedP>(index, weights, error, seed) :
             mcb_directed_monte_carlo_with<Kernel, Graph, WeightMap, WideInt>(index, weights, error, seed);
 
     for (auto &c : best.cycles) {

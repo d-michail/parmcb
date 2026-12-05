@@ -29,6 +29,7 @@
 #endif
 
 #include <parmcb/config.hpp>
+#include <parmcb/detail/certificate.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
 #include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
@@ -193,9 +194,11 @@ namespace parmcb {
 
     }
 
-    template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb(const Graph &g, const WeightMap &weight_map,
-            CycleOutputIterator out) {
+namespace detail {
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_impl(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out) {
 
         typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
         typedef typename boost::graph_traits<Graph>::vertex_iterator VertexIt;
@@ -291,6 +294,11 @@ namespace parmcb {
             std::list<Edge> cyclek_edgelist;
             std::copy(std::get<0>(cycle).begin(), std::get<0>(cycle).end(), std::back_inserter(cyclek_edgelist));
             *out++ = cyclek_edgelist;
+            if (certificate_enabled<CertificateOutputIterator>::value) {
+                std::list<Edge> certificate_k;
+                convert_edges(support[k], std::back_inserter(certificate_k), forest_index);
+                *certificate_out++ = std::move(certificate_k);
+            }
             mcb_weight += std::get<1>(cycle);
             PARMCB_PHASE_END(phase_output);
             PARMCB_COUNT(COUNTER_ITERATIONS, 1);
@@ -303,6 +311,21 @@ namespace parmcb {
 #endif
 
         return mcb_weight;
+    }
+
+} // detail
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb(const Graph &g, const WeightMap &weight_map,
+            CycleOutputIterator out) {
+        return detail::mcb_sva_signed_tbb_impl(g, weight_map, out, detail::NoCertificate());
+    }
+
+    /** The parallel version of mcb_sva_signed_certified(). The certificate is the same. */
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_certified(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out) {
+        return detail::mcb_sva_signed_tbb_impl(g, weight_map, out, certificate_out);
     }
 
 } // namespace parmcb

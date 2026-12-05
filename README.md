@@ -188,6 +188,34 @@ mpirun --map-by ppr:1:node:pe=8 -np 4 mcb-dimacs-mpi -I graph.gr
 
 The tests of the MPI algorithms are programs for `mpirun`, which `ctest` starts with 1, 2, 3, 4 and 7 processes.
 
+## Certificates of optimality
+
+The algorithms for undirected graphs which use the support vector approach can output a certificate that the basis has
+minimum weight. For every cycle of the basis the certificate has the support vector which was used for finding it, as
+a `std::list` of the edges with coefficient one. It is output with an additional output iterator.
+
+```cpp
+std::vector<std::list<Edge>> cycles, certificate;
+double weight = parmcb::mcb_sva_signed_certified(g, weight_map, std::back_inserter(cycles),
+        std::back_inserter(certificate));
+
+auto result = parmcb::check_minimum_cycle_basis(g, weight_map, cycles, certificate);
+if (!result.valid) std::cerr << result.reason << std::endl;
+```
+
+The functions are `mcb_sva_signed_certified`, `mcb_sva_signed_tbb_certified`, `mcb_sva_fvs_trees_certified`,
+`mcb_sva_iso_trees_certified`, `mcb_sva_horton_trees_certified`, the `_tbb` versions of the last three, and the
+`_certified_mpi` versions, which output the cycles and the certificate on the process with rank 0. The algorithms
+which do not ask for a certificate are not changed, and they are as fast as before: the certificate is made only
+when its output iterator is not `parmcb::detail::NoCertificate`, which is decided at compile time.
+
+`check_minimum_cycle_basis` does not use any code of the algorithms. It checks that the cycles are a basis, that the
+intersections of the cycles with the vectors of the certificate are triangular with ones on the diagonal, and that no
+cycle with an odd intersection with the vector of a cycle is lighter than that cycle. The last check is done with
+plain searches on the graph with two copies of each vertex, and it is parallel if TBB is available. The explanation
+that these conditions prove the minimality is in `verify_minimum.hpp`. The graphs must not have multiple edges or
+loops, as in the algorithms, and the weights must not be negative.
+
 ## Measurements for experiments
 
 The library can record how long the parts of an algorithm take, and how many operations they do. This is meant for

@@ -19,3 +19,4 @@
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
 #include <parmcb/verify.hpp>
+#include <parmcb/verify_minimum.hpp>

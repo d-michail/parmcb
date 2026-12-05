@@ -27,6 +27,8 @@
 #include <memory>
 #include <stack>
 #include <functional>
+#include <cstdint>
+#include <map>
 
 #ifdef PARMCB_HAVE_TBB
 #include <tbb/parallel_for.h>
@@ -156,7 +158,54 @@ namespace parmcb {
             }
         }
 
-        std::shared_ptr<SPNode<Graph, WeightMap>> node(const Vertex &v) const {
+        /**
+         * Prepare the fast update of the parities, which is much faster than the update with a set of edges, as it
+         * visits the nodes in a flat array and finds the signed edges with flags. The tree must not change after this.
+         *
+         * @param edge_id function which returns the id of an edge, a number from zero to the number of edges
+         */
+        template<class EdgeId>
+        void prepare_parity_update(const EdgeId &edge_id) {
+            _flat_parent.clear();
+            _flat_pred_id.clear();
+            _flat_nodes.clear();
+            // a node is visited after its parent
+            std::stack<std::pair<SPNode<Graph, WeightMap>*, std::size_t>> stack;
+            stack.emplace(_root.get(), 0);
+            while (!stack.empty()) {
+                auto top = stack.top();
+                stack.pop();
+                const std::size_t position = _flat_nodes.size();
+                _flat_nodes.push_back(top.first);
+                _flat_parent.push_back(static_cast<std::uint32_t>(top.second));
+                _flat_pred_id.push_back(
+                        top.first->has_pred() ? static_cast<std::size_t>(edge_id(top.first->pred())) : 0);
+                for (auto &c : top.first->children()) {
+                    stack.emplace(c.get(), position);
+                }
+            }
+            _flat_parity.assign(_flat_nodes.size(), 0);
+        }
+
+        /**
+         * Update the parities of the nodes, which are the parities of the number of signed edges on the path from the
+         * root. Gives the same parities as update_parities(const std::set<Edge>&), if prepare_parity_update() was called.
+         *
+         * @param signed_flags for every edge id one if the edge is signed
+         */
+        void update_parities(const std::vector<std::uint8_t> &signed_flags) {
+            if (_flat_nodes.empty())
+                return;
+            _flat_parity[0] = 0;
+            _flat_nodes[0]->parity() = false;
+            for (std::size_t i = 1; i < _flat_nodes.size(); i++) {
+                const std::uint8_t p = _flat_parity[_flat_parent[i]] ^ signed_flags[_flat_pred_id[i]];
+                _flat_parity[i] = p;
+                _flat_nodes[i]->parity() = (p != 0);
+            }
+        }
+
+        const std::shared_ptr<SPNode<Graph, WeightMap>>& node(const Vertex &v) const {
             return _tree_node_map[_index_map[v]];
         }
 
@@ -287,6 +336,13 @@ namespace parmcb {
          * First vertex in shortest path from root to a vertex.
          */
         std::vector<Vertex> _first_in_path;
+        /*
+         * The nodes in an order where every node comes after its parent, for the fast update of the parities.
+         */
+        std::vector<SPNode<Graph, WeightMap>*> _flat_nodes;
+        std::vector<std::uint32_t> _flat_parent;
+        std::vector<std::size_t> _flat_pred_id;
+        std::vector<std::uint8_t> _flat_parity;
 
         void initialize() {
             // run shortest path
@@ -371,11 +427,11 @@ namespace parmcb {
         typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
         CandidateCycle(std::size_t tree, const Edge &e, WeightType weight) :
-                _tree(tree), _e(e), _weight(weight) {
+                _tree(tree), _e(e), _weight(weight), _edge_id(NO_EDGE_ID) {
         }
 
         CandidateCycle(const CandidateCycle &c) :
-                _tree(c._tree), _e(c._e), _weight(c._weight) {
+                _tree(c._tree), _e(c._e), _weight(c._weight), _edge_id(c._edge_id) {
         }
 
         CandidateCycle& operator=(const CandidateCycle &other) {
@@ -383,8 +439,22 @@ namespace parmcb {
                 _tree = other._tree;
                 _e = other._e;
                 _weight = other._weight;
+                _edge_id = other._edge_id;
             }
             return *this;
+        }
+
+        static const std::size_t NO_EDGE_ID = static_cast<std::size_t>(-1);
+
+        /**
+         * The id of the edge, a number from zero to the number of edges, or NO_EDGE_ID if it was not set.
+         */
+        std::size_t edge_id() const {
+            return _edge_id;
+        }
+
+        void set_edge_id(std::size_t id) {
+            _edge_id = id;
         }
 
         std::size_t tree() const {
@@ -403,6 +473,7 @@ namespace parmcb {
         std::size_t _tree;
         Edge _e;
         WeightType _weight;
+        std::size_t _edge_id;
     };
 
     template<class Graph>
@@ -518,12 +589,33 @@ namespace parmcb {
         std::tuple<std::set<Edge>, WeightType, bool> operator()(const std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
                 const CandidateCycle<Graph, WeightMap> &c, const std::set<Edge> &signed_edges, bool use_weight_limit,
                 WeightType weight_limit) const {
+            return build(trees, c, signed_edges.find(c.edge()) != signed_edges.end(), use_weight_limit, weight_limit);
+        }
 
-            std::shared_ptr<SPNode<Graph, WeightMap>> v = (*trees[c.tree()]).node(boost::source(c.edge(), g));
-            std::shared_ptr<SPNode<Graph, WeightMap>> u = (*trees[c.tree()]).node(boost::target(c.edge(), g));
+        /**
+         * The same with the signed edges as flags of the edge ids, which requires that the candidate cycle has its
+         * edge id set. It is much faster, and does not change any result.
+         */
+        std::tuple<std::set<Edge>, WeightType, bool> operator()(const std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                const CandidateCycle<Graph, WeightMap> &c, const std::vector<std::uint8_t> &signed_flags,
+                bool use_weight_limit, WeightType weight_limit) const {
+            return build(trees, c, signed_flags[c.edge_id()] != 0, use_weight_limit, weight_limit);
+        }
+
+    private:
+        std::tuple<std::set<Edge>, WeightType, bool> build(
+                const std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                const CandidateCycle<Graph, WeightMap> &c, bool edge_is_signed, bool use_weight_limit,
+                WeightType weight_limit) const {
+
+            // raw pointers, as copies of shared pointers are atomic operations, which are very slow when many threads
+            // use the same nodes
+            const SPTree<Graph, WeightMap> &tree = *trees[c.tree()];
+            SPNode<Graph, WeightMap> *v = tree.node(boost::source(c.edge(), g)).get();
+            SPNode<Graph, WeightMap> *u = tree.node(boost::target(c.edge(), g)).get();
 
             Edge e = c.edge();
-            if (v->parity() ^ u->parity() ^ (signed_edges.find(e) != signed_edges.end())) {
+            if (v->parity() ^ u->parity() ^ edge_is_signed) {
                 // odd cycle, validate
                 bool valid = true;
                 WeightType cycle_weight = boost::get(weight_map, e);
@@ -536,7 +628,7 @@ namespace parmcb {
 
                 // first part
                 Vertex w = boost::source(c.edge(), g);
-                std::shared_ptr<SPNode<Graph, WeightMap>> ws = (*trees[c.tree()]).node(w);
+                SPNode<Graph, WeightMap> *ws = tree.node(w).get();
                 while (ws->has_pred()) {
                     Edge a = ws->pred();
                     if (result.insert(a).second == false) {
@@ -549,7 +641,7 @@ namespace parmcb {
                         break;
                     }
                     w = boost::opposite(a, w, g);
-                    ws = (*trees[c.tree()]).node(w);
+                    ws = tree.node(w).get();
                 }
 
                 if (!valid) {
@@ -558,7 +650,7 @@ namespace parmcb {
 
                 // second part
                 w = boost::target(c.edge(), g);
-                ws = (*trees[c.tree()]).node(w);
+                ws = tree.node(w).get();
                 while (ws->has_pred()) {
                     Edge a = ws->pred();
                     if (result.insert(a).second == false) {
@@ -571,7 +663,7 @@ namespace parmcb {
                         break;
                     }
                     w = boost::opposite(a, w, g);
-                    ws = (*trees[c.tree()]).node(w);
+                    ws = tree.node(w).get();
                 }
 
                 if (!valid) {
@@ -583,7 +675,6 @@ namespace parmcb {
             return std::make_tuple(std::set<Edge> { }, 0.0, false);
         }
 
-    private:
         const Graph &g;
         const WeightMap &weight_map;
     };
@@ -600,9 +691,38 @@ namespace parmcb {
                 std::vector<parmcb::CandidateCycle<Graph, WeightMap>> &cycles, bool sorted_cycles) :
                 g(g), weight_map(weight_map), candidate_cycle_builder(g, weight_map), trees(trees), cycles(cycles), sorted_cycles(
                         sorted_cycles) {
+            // Number the edges, and prepare the trees and the candidate cycles to use the numbers, so that the signed
+            // edges of a support vector are found with flags, instead of with a set of edges for every node.
+            std::map<Edge, std::size_t> edge_ids;
+            typename boost::graph_traits<Graph>::edge_iterator ei, eend;
+            for (boost::tie(ei, eend) = boost::edges(g); ei != eend; ++ei) {
+                const std::size_t id = edge_ids.size();
+                edge_ids.emplace(*ei, id);
+            }
+            signed_flags.assign(edge_ids.size(), 0);
+            auto edge_id = [&edge_ids](const Edge &e) {
+                return edge_ids.at(e);
+            };
+            for (auto &tree : trees) {
+                (*tree).prepare_parity_update(edge_id);
+            }
+            for (auto &c : cycles) {
+                c.set_edge_id(edge_id(c.edge()));
+            }
+            signed_ids.reserve(16);
+            this->edge_ids_for_flags = std::move(edge_ids);
         }
 
         std::tuple<std::set<Edge>, WeightType, bool> operator()(const std::set<Edge> &edges) {
+            // flags of the signed edges
+            for (std::size_t id : signed_ids)
+                signed_flags[id] = 0;
+            signed_ids.clear();
+            for (const Edge &e : edges) {
+                const std::size_t id = edge_ids_for_flags.at(e);
+                signed_flags[id] = 1;
+                signed_ids.push_back(id);
+            }
             return compute_shortest_odd_cycle(edges);
         }
 
@@ -613,13 +733,13 @@ namespace parmcb {
                 typename std::enable_if<!is_tbb_enabled>::type* = 0) {
 
             for (std::size_t i = 0; i < trees.size(); i++) {
-                (*trees[i]).update_parities(edges);
+                (*trees[i]).update_parities(signed_flags);
             }
 
             std::tuple<std::set<Edge>, WeightType, bool> min;
 
-            for (CandidateCycle<Graph, WeightMap> c : cycles) {
-                std::tuple<std::set<Edge>, WeightType, bool> cc = candidate_cycle_builder(trees, c, edges,
+            for (const CandidateCycle<Graph, WeightMap> &c : cycles) {
+                std::tuple<std::set<Edge>, WeightType, bool> cc = candidate_cycle_builder(trees, c, signed_flags,
                         std::get<2>(min), std::get<1>(min));
 
                 if (std::get<2>(cc)) {
@@ -646,7 +766,7 @@ namespace parmcb {
             tbb::parallel_for(tbb::blocked_range<std::size_t>(0, trees.size()),
                     [&](const tbb::blocked_range<std::size_t> &r) {
                         for (std::size_t i = r.begin(); i != r.end(); ++i) {
-                            (*trees[i]).update_parities(edges);
+                            (*trees[i]).update_parities(signed_flags);
                         }
                     });
 
@@ -671,8 +791,8 @@ namespace parmcb {
                     std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                     [&](tbb::blocked_range<std::size_t> r, auto running_min) {
                         for (std::size_t i = r.begin(); i < r.end(); i++) {
-                            auto c = cycles[i];
-                            auto cc = candidate_cycle_builder(trees, c, edges, std::get<2>(running_min),
+                            const CandidateCycle<Graph, WeightMap> &c = cycles[i];
+                            auto cc = candidate_cycle_builder(trees, c, signed_flags, std::get<2>(running_min),
                                     std::get<1>(running_min));
                             if (std::get<2>(cc)) {
                                 if (!std::get<2>(running_min) || compare(std::get<1>(cc), std::get<1>(running_min))) {
@@ -691,6 +811,10 @@ namespace parmcb {
         std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees;
         std::vector<parmcb::CandidateCycle<Graph, WeightMap>> &cycles;
         bool sorted_cycles;
+        // the ids of the edges, the flags of the signed edges by id, and the ids which are flagged
+        std::map<Edge, std::size_t> edge_ids_for_flags;
+        std::vector<std::uint8_t> signed_flags;
+        std::vector<std::size_t> signed_ids;
     };
 
 } // parmcb

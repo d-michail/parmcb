@@ -24,6 +24,7 @@
 #include <parmcb/config.hpp>
 #include <parmcb/detail/directed_index.hpp>
 #include <parmcb/detail/directed_search.hpp>
+#include <parmcb/profile.hpp>
 
 /**
  * @file
@@ -90,10 +91,12 @@ public:
      */
     template<class ExactAlgorithm, class CycleOutputIterator>
     W run(const ExactAlgorithm &exact, CycleOutputIterator out) {
+        PARMCB_PHASE(phase_approx_total, PHASE_APPROX_TOTAL);
         W total = W();
 
         // exact minimum cycle basis of the spanner
         if (_index_of_spanner_has_cycles()) {
+            PARMCB_PHASE(phase_spanner_exact, PHASE_SPANNER_EXACT);
             std::vector<SpannerCycle> spanner_cycles;
             auto spanner_weights = boost::get(boost::edge_weight, _spanner);
             total += exact(_spanner, spanner_weights, std::back_inserter(spanner_cycles));
@@ -107,14 +110,18 @@ public:
         }
 
         // cycles of the edges which are not in the spanner
-        std::vector<Cycle> cycles(_non_spanner.size());
-        std::vector<W> weights(_non_spanner.size());
-        for_each_index<Parallel>(0, _non_spanner.size(), [&](std::size_t i) {
-            weights[i] = cycle_of_non_spanner_edge(_non_spanner[i], cycles[i]);
-        });
-        for (std::size_t i = 0; i < _non_spanner.size(); i++) {
-            total += weights[i];
-            *out++ = std::move(cycles[i]);
+        {
+            PARMCB_PHASE(phase_spanner_extend, PHASE_SPANNER_EXTEND);
+            PARMCB_COUNT(COUNTER_EXTEND_SEARCHES, _non_spanner.size());
+            std::vector<Cycle> cycles(_non_spanner.size());
+            std::vector<W> weights(_non_spanner.size());
+            for_each_index<Parallel>(0, _non_spanner.size(), [&](std::size_t i) {
+                weights[i] = cycle_of_non_spanner_edge(_non_spanner[i], cycles[i]);
+            });
+            for (std::size_t i = 0; i < _non_spanner.size(); i++) {
+                total += weights[i];
+                *out++ = std::move(cycles[i]);
+            }
         }
         return total;
     }
@@ -165,6 +172,7 @@ private:
         // greedy spanner: consider the edges by increasing weight, and add an edge if the spanner has no
         // path of at most 2k-1 edges between its endpoints. All edges of such a path have weight at most the one of
         // the edge, hence its stretch is at most 2k-1.
+        PARMCB_PHASE(phase_spanner_build, PHASE_SPANNER_BUILD);
         std::vector<std::size_t> order(_index.num_edges());
         for (std::size_t i = 0; i < order.size(); i++) {
             order[i] = i;
@@ -178,6 +186,9 @@ private:
         for (std::size_t ei : order) {
             const std::size_t s = _index.source_of(ei);
             const std::size_t t = _index.target_of(ei);
+            if (s != t) {
+                PARMCB_COUNT(COUNTER_HOP_CHECKS, 1);
+            }
             if (s != t && !within_hops(s, t, 2 * _k - 1, stamp, current)) {
                 _spanner_adjacency[s].push_back(SpannerArc { t, ei, +1 });
                 _spanner_adjacency[t].push_back(SpannerArc { s, ei, -1 });
@@ -193,6 +204,9 @@ private:
                     boost::vertex(_index.target_of(ei), _spanner), _weights[ei], _spanner);
             _spanner_edge_to_graph[added.first] = ei;
         }
+
+        PARMCB_COUNT(COUNTER_SPANNER_EDGES, _spanner_to_graph.size());
+        PARMCB_COUNT(COUNTER_NON_SPANNER_EDGES, _non_spanner.size());
 
 #ifdef PARMCB_LOGGING
         std::cout << "Graph has " << _index.num_edges() << " edges, spanner has " << _spanner_to_graph.size()

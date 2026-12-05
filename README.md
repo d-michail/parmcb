@@ -211,9 +211,13 @@ The file has the following parts.
   `parity_update` and `candidate_scan`. A phase is timed by the thread which runs the main loop, so with threads it is
   the elapsed time and not the sum of the times of the threads. The phases do not overlap, except for the ones inside
   `search`, and `total`, which contains all of them. The randomized directed algorithms repeat the main loop, and the
-  times of all the repetitions are added up.
+  times of all the repetitions are added up. The approximation algorithms have `spanner_build` (the construction of the
+  spanner), `spanner_exact` (the exact algorithm on the spanner) and `spanner_extend` (the cycles of the edges which are
+  not in the spanner), and `approx_total` which contains the last two but not the construction of the spanner, which
+  is done before. The phases of the exact algorithm, as `total`, are then the ones of the run on the spanner.
 * `counters`: operations which do not depend on the machine, for example `arcs_scanned`, `queue_pushes`,
-  `trees_built` and `candidates_scanned`. With threads the numbers of a search which stops early can differ between
+  `trees_built` and `candidates_scanned`. The approximation algorithms count `spanner_edges`, `non_spanner_edges`,
+  `hop_checks` (the bounded searches which decide if an edge is in the spanner) and `extend_searches`. With threads the numbers of a search which stops early can differ between
   runs, because the threads share the best weight found so far.
 * `iteration_seconds`: for every iteration of the main loop, the seconds of every phase, with the names of the columns
   in `iteration_columns`. Use `write(file, false)` to leave it out of a large run.

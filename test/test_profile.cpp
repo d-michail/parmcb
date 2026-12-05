@@ -15,6 +15,8 @@
 #include <boost/graph/adjacency_list.hpp>
 
 #include <parmcb/parmcb.hpp>
+#include <parmcb/parmcb_approx_sva_directed.hpp>
+#include <parmcb/parmcb_approx_sva_signed_unweighted.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
 #include <parmcb/parmcb_sva_signed_unweighted.hpp>
 #include <parmcb/profile.hpp>
@@ -233,6 +235,104 @@ TEST_CASE("the directed and the unweighted algorithms are measured") {
     CHECK(r.counter(p::COUNTER_SEARCHES) >= csd2);
     CHECK(r.counter(p::COUNTER_ARCS_SCANNED) > 0);
 }
+
+#ifdef PARMCB_PROFILING
+/*
+ * The approximation algorithms measure the construction of the spanner, the exact algorithm on the spanner and the
+ * cycles of the edges which are not in the spanner, in all the variants.
+ */
+template<class Counts>
+static void check_spanner_measurements(const Counts &, std::size_t edges, bool exact_expected) {
+    auto &r = p::Recorder::instance();
+    CHECK(r.calls(p::PHASE_APPROX_TOTAL) == 1);
+    CHECK(r.calls(p::PHASE_SPANNER_BUILD) == 1);
+    CHECK(r.calls(p::PHASE_SPANNER_EXTEND) == 1);
+    CHECK(r.calls(p::PHASE_SPANNER_EXACT) == (exact_expected ? 1u : 0u));
+    CHECK(r.counter(p::COUNTER_SPANNER_EDGES) + r.counter(p::COUNTER_NON_SPANNER_EDGES) == edges);
+    CHECK(r.counter(p::COUNTER_HOP_CHECKS) == edges); // the graphs have no loops
+    CHECK(r.counter(p::COUNTER_EXTEND_SEARCHES) == r.counter(p::COUNTER_NON_SPANNER_EDGES));
+    // the three parts do not overlap and are inside the whole algorithm, except for the spanner construction
+    // which in the undirected algorithm is done before the whole algorithm is timed
+    const double inside = r.seconds(p::PHASE_SPANNER_EXACT) + r.seconds(p::PHASE_SPANNER_EXTEND);
+    CHECK(inside <= r.seconds(p::PHASE_APPROX_TOTAL) * 1.001 + 1e-6);
+    CHECK(r.seconds(p::PHASE_SPANNER_BUILD) > 0.0);
+    CHECK(r.seconds(p::PHASE_SPANNER_EXTEND) > 0.0);
+}
+
+TEST_CASE("the approximation algorithms measure the spanner") {
+    std::mt19937 rng(8);
+    Graph g = random_connected<Graph>(rng, 60, 200);
+    const std::size_t m = num_edges(g);
+    auto &r = p::Recorder::instance();
+
+    for (std::size_t k : { 1u, 2u, 3u }) {
+        INFO("k = " << k);
+        // undirected signed graph algorithm
+        p::reset();
+        std::list<std::list<graph_traits<Graph>::edge_descriptor>> cycles;
+        const double w = parmcb::approx_mcb_sva_signed(g, get(edge_weight, g), k, std::back_inserter(cycles));
+        check_spanner_measurements(0, m, true);
+        CHECK(cycles.size() == m - num_vertices(g) + 1);
+        if (k == 1)
+            CHECK(r.counter(p::COUNTER_NON_SPANNER_EDGES) == 0);
+        else
+            CHECK(r.counter(p::COUNTER_NON_SPANNER_EDGES) > 0);
+
+        // the same result without a reset in between is only more measurements
+        p::reset();
+        std::list<std::list<graph_traits<Graph>::edge_descriptor>> cycles2;
+        CHECK(parmcb::approx_mcb_sva_signed(g, get(edge_weight, g), k, std::back_inserter(cycles2)) == w);
+
+        // the algorithms with trees
+        p::reset();
+        std::list<std::list<graph_traits<Graph>::edge_descriptor>> c3;
+        parmcb::approx_mcb_sva_fvs_trees(g, get(edge_weight, g), k, std::back_inserter(c3));
+        check_spanner_measurements(0, m, true);
+
+        // unweighted
+        p::reset();
+        std::list<std::list<graph_traits<Graph>::edge_descriptor>> c4;
+        parmcb::approx_mcb_sva_signed_unweighted(g, k, std::back_inserter(c4));
+        check_spanner_measurements(0, m, true);
+
+        // directed
+        Digraph d(50);
+        for (std::size_t v = 1; v < 50; v++)
+            add_edge(rng() % v, v, double(1 + rng() % 5), d);
+        std::set<std::pair<std::size_t, std::size_t>> used;
+        std::size_t added = 0;
+        while (added < 120) {
+            std::size_t a = rng() % 50, b = rng() % 50;
+            if (a == b || !used.insert({ a, b }).second)
+                continue;
+            add_edge(a, b, double(1 + rng() % 5), d);
+            added++;
+        }
+        p::reset();
+        std::list<std::list<std::pair<graph_traits<Digraph>::edge_descriptor, int>>> c5;
+        parmcb::approx_mcb_sva_directed(d, get(edge_weight, d), k, std::back_inserter(c5), 0.1, 1);
+        check_spanner_measurements(0, num_edges(d), true);
+    }
+}
+
+#ifdef PARMCB_HAVE_TBB
+TEST_CASE("the parallel approximation algorithms count the same spanner operations") {
+    std::mt19937 rng(9);
+    Graph g = random_connected<Graph>(rng, 60, 200);
+    auto &r = p::Recorder::instance();
+    p::reset();
+    std::list<std::list<graph_traits<Graph>::edge_descriptor>> a, b;
+    parmcb::approx_mcb_sva_signed(g, get(edge_weight, g), 2, std::back_inserter(a));
+    const auto spanner = r.counter(p::COUNTER_SPANNER_EDGES);
+    const auto extend = r.counter(p::COUNTER_EXTEND_SEARCHES);
+    p::reset();
+    parmcb::approx_mcb_sva_signed_tbb(g, get(edge_weight, g), 2, std::back_inserter(b));
+    CHECK(r.counter(p::COUNTER_SPANNER_EDGES) == spanner);
+    CHECK(r.counter(p::COUNTER_EXTEND_SEARCHES) == extend);
+    check_spanner_measurements(0, num_edges(g), true);
+}
+#endif
+#endif
 
 TEST_CASE("json output") {
     std::mt19937 rng(6);

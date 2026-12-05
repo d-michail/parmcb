@@ -79,6 +79,13 @@ public:
     }
 
     /**
+     * The weight of the lightest cycle known, or the largest value if no cycle is known.
+     */
+    W value() const {
+        return bound.load(std::memory_order_relaxed);
+    }
+
+    /**
      * Record the weight of a cycle.
      */
     void improve(const W &weight) {

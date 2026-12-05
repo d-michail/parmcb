@@ -87,6 +87,7 @@ enum Phase {
     PHASE_SPANNER_BUILD,   ///< (approximation algorithms) the construction of the spanner
     PHASE_SPANNER_EXACT,   ///< (approximation algorithms) the exact algorithm on the spanner
     PHASE_SPANNER_EXTEND,  ///< (approximation algorithms) the cycles of the edges which are not in the spanner
+    PHASE_COMBINATIONS,    ///< (binary search algorithms) the random linear combinations of the isometric cycles
     PHASE_COUNT
 };
 
@@ -106,6 +107,8 @@ enum Counter {
     COUNTER_NON_SPANNER_EDGES,      ///< (approximation algorithms) edges which are not in the spanner
     COUNTER_HOP_CHECKS,             ///< (approximation algorithms) bounded searches which decide if an edge is added to the spanner
     COUNTER_EXTEND_SEARCHES,        ///< (approximation algorithms) shortest path searches for the edges which are not in the spanner
+    COUNTER_BS_DECISIONS,           ///< (binary search algorithms) decisions of the binary searches, left or right
+    COUNTER_BS_FALLBACKS,           ///< (binary search algorithms) searches which found no cycle and were repeated by a linear scan
     COUNTER_COUNT
 };
 
@@ -113,14 +116,14 @@ inline const char *phase_name(int p) {
     static const char *names[PHASE_COUNT] = { "total", "index", "setup", "heuristic", "search", "parity_update",
             "candidate_scan", "support_update", "output",
             "mpi_scatter", "mpi_broadcast", "mpi_reduce",
-            "approx_total", "spanner_build", "spanner_exact", "spanner_extend" };
+            "approx_total", "spanner_build", "spanner_exact", "spanner_extend", "combinations" };
     return names[p];
 }
 
 inline const char *counter_name(int c) {
     static const char *names[COUNTER_COUNT] = { "iterations", "searches", "frontier_scans", "arcs_scanned",
             "queue_pushes", "queue_updates", "trees_built", "candidates", "candidates_scanned", "support_updates",
-            "spanner_edges", "non_spanner_edges", "hop_checks", "extend_searches" };
+            "spanner_edges", "non_spanner_edges", "hop_checks", "extend_searches", "bs_decisions", "bs_fallbacks" };
     return names[c];
 }
 

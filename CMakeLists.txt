@@ -162,6 +162,7 @@ set(
     "test_approx_mcb_directed.cpp"
     "test_mcb_unweighted.cpp"
     "test_mcb_horton.cpp"
+    "test_mcb_iso_bs.cpp"
     "test_certificate.cpp"
     "test_approx_weighted.cpp"
     "test_weighted_signed_search.cpp"

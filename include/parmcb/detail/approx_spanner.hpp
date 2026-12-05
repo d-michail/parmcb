@@ -287,7 +287,7 @@ public:
         // compute spanner MCB with exact algorithm
         EdgeWeightMapType spanner_weight_map = get(boost::edge_weight,
                 _spanner);
-        _weight += _algo(_spanner, spanner_weight_map, out);
+        _weight += run_exact_algorithm_on_spanner(spanner_weight_map, out);
 
         // compute remaining cycles
         parmcb::detail::NonSpannerEdgesCycleBuilder<Graph, WeightMap,
@@ -300,6 +300,25 @@ public:
     }
 
 private:
+    /*
+     * The cycles which the exact algorithm computes are made of edges of the spanner, which is a different graph
+     * than the original one. They are collected, translated to the edges of the original graph and
+     * then output. The container is the one of the output iterator, which must insert in a container.
+     */
+    WeightType run_exact_algorithm_on_spanner(const EdgeWeightMapType &spanner_weight_map, CycleOutputIterator out) {
+        typedef typename CycleOutputIterator::container_type Container;
+        Container spanner_cycles;
+        const WeightType weight = _algo(_spanner, spanner_weight_map, std::back_inserter(spanner_cycles));
+        for (const auto &spanner_cycle : spanner_cycles) {
+            typename Container::value_type cycle;
+            for (const auto &spanner_edge : spanner_cycle) {
+                cycle.push_back(_edge_spanner_to_g.at(spanner_edge));
+            }
+            *out++ = std::move(cycle);
+        }
+        return weight;
+    }
+
     // graph
     const Graph &_g;
     const WeightMap &_weight_map;
@@ -359,6 +378,8 @@ private:
                 // add edge to spanner
                 Edge spanner_e = std::get<0>(
                         boost::add_edge(spanner_v, spanner_u, _spanner));
+                // the exact algorithm and the shortest paths of the spanner need the weights of the edges
+                boost::put(boost::edge_weight, _spanner, spanner_e, boost::get(_weight_map, e));
                 _edge_spanner_to_g[spanner_e] = e;
             } else {
                 // record missing edge from spanner

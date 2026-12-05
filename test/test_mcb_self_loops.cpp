@@ -81,7 +81,10 @@ TEST_CASE("sequential sva signed with self loops"){
     }
 
     CHECK(cycles.size() == 8);
-    CHECK(mcb_weight == 37.0);
+    // The weight of the whole basis, including the cycles which are not self-loops. The value was verified with a
+    // brute force enumeration of all the cycles of the graph. A smaller value (37) was the result of a bug
+    // which did not count the weight of the cycles of the graph without the self-loops.
+    CHECK(mcb_weight == 58.0);
 }
 
 #ifdef PARMCB_HAVE_TBB
@@ -104,7 +107,10 @@ TEST_CASE("parallel sva signed with self loops"){
     }
 
     CHECK(cycles.size() == 8);
-    CHECK(mcb_weight == 37.0);
+    // The weight of the whole basis, including the cycles which are not self-loops. The value was verified with a
+    // brute force enumeration of all the cycles of the graph. A smaller value (37) was the result of a bug
+    // which did not count the weight of the cycles of the graph without the self-loops.
+    CHECK(mcb_weight == 58.0);
 }
 #endif
 

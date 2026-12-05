@@ -6,7 +6,10 @@
 //    (See accompanying file LICENSE_1_0.txt or copy at
 //          https://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
+#include <vector>
 
 #include <boost/scoped_array.hpp>
 #include <boost/throw_exception.hpp>
@@ -68,10 +71,12 @@ namespace parmcb {
                 auto it_b = b.vertex_indices.begin();
 
                 while(true) { 
-                    if (it_a == a.vertex_indices.end() && it_b != b.vertex_indices.end()) { 
-                        return true;
+                    if (it_a == a.vertex_indices.end()) {
+                        // a is a prefix of b, or both lists are the same (for example for parallel edges), and then
+                        // neither is smaller. Without the second case the loop continued after the end of the lists.
+                        return it_b != b.vertex_indices.end();
                     }
-                    if (it_a != a.vertex_indices.end() && it_b == b.vertex_indices.end()) { 
+                    if (it_b == b.vertex_indices.end()) {
                         return false;
                     }
                     if (*it_a < *it_b) {
@@ -197,6 +202,232 @@ namespace parmcb {
                     boost::put(dist_map, w, c.distance);
                     boost::put(pred_map, w, std::make_tuple(true, e));
                     queue.update(w);
+                }
+            }
+        }
+    }
+
+    namespace detail {
+
+        /**
+         * Indexed 4-ary heap of vertex numbers, which are ordered by a comparison of the numbers. Unlike the Boost heap
+         * it does not copy the labels which it compares, which can be large.
+         */
+        template<class Less>
+        class LexHeap {
+        public:
+            LexHeap(std::size_t n, const Less &less) :
+                    _pos(n, 0), _less(less) {
+            }
+
+            bool empty() const {
+                return _data.empty();
+            }
+
+            std::size_t top() const {
+                return _data[0];
+            }
+
+            void push(std::size_t v) {
+                const std::size_t index = _data.size();
+                _data.push_back(v);
+                _pos[v] = index;
+                up(index);
+            }
+
+            void pop() {
+                if (_data.size() != 1) {
+                    _data[0] = _data.back();
+                    _pos[_data[0]] = 0;
+                    _data.pop_back();
+                    down();
+                } else {
+                    _data.pop_back();
+                }
+            }
+
+            // the label of v has decreased
+            void update(std::size_t v) {
+                up(_pos[v]);
+            }
+
+        private:
+            static const std::size_t ARITY = 4;
+
+            void up(std::size_t index) {
+                const std::size_t moved = _data[index];
+                while (index != 0) {
+                    const std::size_t parent = (index - 1) / ARITY;
+                    if (!_less(moved, _data[parent]))
+                        break;
+                    _data[index] = _data[parent];
+                    _pos[_data[index]] = index;
+                    index = parent;
+                }
+                _data[index] = moved;
+                _pos[moved] = index;
+            }
+
+            void down() {
+                std::size_t index = 0;
+                const std::size_t moved = _data[0];
+                const std::size_t size = _data.size();
+                for (;;) {
+                    const std::size_t first_child = index * ARITY + 1;
+                    if (first_child >= size)
+                        break;
+                    std::size_t smallest = first_child;
+                    const std::size_t last = std::min(first_child + ARITY, size);
+                    for (std::size_t i = first_child + 1; i < last; ++i) {
+                        if (_less(_data[i], _data[smallest]))
+                            smallest = i;
+                    }
+                    if (!_less(_data[smallest], moved))
+                        break;
+                    _data[index] = _data[smallest];
+                    _pos[_data[index]] = index;
+                    index = smallest;
+                }
+                _data[index] = moved;
+                _pos[moved] = index;
+            }
+
+            std::vector<std::size_t> _data;
+            std::vector<std::size_t> _pos;
+            Less _less;
+        };
+
+    } // detail
+
+    /**
+     * Shortest paths from a source with a tie breaking: among the paths of the same weight the ones with fewer edges,
+     * and among those the one whose sorted list of the indices of its vertices is the smallest in lexicographic order.
+     * The predecessors give a tree, in which the subpaths of the paths are also the chosen paths.
+     *
+     * It computes the same distances and predecessors as lex_dijkstra() for positive weights, but it is much faster.
+     * It does not build the list of the vertices of a path unless the path is chosen, or its weight and number of
+     * edges are the same as the ones of the current path, and it keeps the lists in sorted vectors.
+     */
+    template<class Graph, class WeightMap, class DistanceMap, class PredecessorMap>
+    void lex_dijkstra_fast(const Graph &g, const WeightMap &weight_map,
+            const typename boost::graph_traits<Graph>::vertex_descriptor &s, DistanceMap &dist_map,
+            PredecessorMap &pred_map) {
+
+        typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
+        typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
+        typedef typename boost::property_traits<DistanceMap>::value_type DistanceType;
+
+        const auto index_map = boost::get(boost::vertex_index, g);
+        const std::size_t n = boost::num_vertices(g);
+        std::vector<Vertex> vertex_of(n);
+        {
+            typename boost::graph_traits<Graph>::vertex_iterator vi, viend;
+            for (boost::tie(vi, viend) = boost::vertices(g); vi != viend; ++vi)
+                vertex_of[index_map[*vi]] = *vi;
+        }
+        const parmcb::detail::closed_plus<DistanceType> combine;
+
+        // the label of every vertex
+        std::vector<DistanceType> dist(n);
+        std::vector<std::size_t> edge_count(n, 0);
+        std::vector<std::vector<std::uint32_t>> path_vertices(n);
+        std::vector<std::uint8_t> reached(n, 0);
+
+        auto less = [&](std::size_t a, std::size_t b) {
+            if (dist[a] < dist[b])
+                return true;
+            if (dist[b] < dist[a])
+                return false;
+            if (edge_count[a] != edge_count[b])
+                return edge_count[a] < edge_count[b];
+            return std::lexicographical_compare(path_vertices[a].begin(), path_vertices[a].end(),
+                    path_vertices[b].begin(), path_vertices[b].end());
+        };
+        parmcb::detail::LexHeap<decltype(less)> queue(n, less);
+
+        // the vertices of the path to a vertex w through u, in a buffer which is reused
+        std::vector<std::uint32_t> candidate;
+        auto make_candidate = [&](std::size_t u, std::size_t w) {
+            candidate = path_vertices[u];
+            candidate.insert(std::lower_bound(candidate.begin(), candidate.end(), static_cast<std::uint32_t>(w)),
+                    static_cast<std::uint32_t>(w));
+        };
+
+        const std::size_t source_index = index_map[s];
+        dist[source_index] = DistanceType();
+        edge_count[source_index] = 0;
+        path_vertices[source_index].push_back(static_cast<std::uint32_t>(source_index));
+        reached[source_index] = 1;
+        boost::put(pred_map, s, std::make_tuple(false, Edge()));
+        queue.push(source_index);
+
+        while (!queue.empty()) {
+            const std::size_t u_index = queue.top();
+            queue.pop();
+
+            const Vertex u = vertex_of[u_index];
+            auto eiRange = boost::out_edges(u, g);
+            for (auto ei = eiRange.first; ei != eiRange.second; ++ei) {
+                auto e = *ei;
+                Vertex w = boost::target(e, g);
+                if (w == u) {
+                    w = boost::source(e, g);
+                }
+                if (w == u) {
+                    // self-loop
+                    continue;
+                }
+                if (w == s) {
+                    continue;
+                }
+                const std::size_t w_index = index_map[w];
+
+                const DistanceType c_dist = combine(dist[u_index], boost::get(weight_map, e));
+                const std::size_t c_edges = edge_count[u_index] + 1;
+
+                if (!reached[w_index]) {
+                    // first time found
+                    reached[w_index] = 1;
+                    dist[w_index] = c_dist;
+                    edge_count[w_index] = c_edges;
+                    make_candidate(u_index, w_index);
+                    path_vertices[w_index].swap(candidate);
+                    boost::put(dist_map, w, c_dist);
+                    boost::put(pred_map, w, std::make_tuple(true, e));
+                    queue.push(w_index);
+                    continue;
+                }
+
+                // already reached: is the path through u better than the current path?
+                bool better;
+                if (c_dist < dist[w_index]) {
+                    better = true;
+                } else if (dist[w_index] < c_dist) {
+                    better = false;
+                } else if (c_edges != edge_count[w_index]) {
+                    better = c_edges < edge_count[w_index];
+                } else {
+                    make_candidate(u_index, w_index);
+                    better = std::lexicographical_compare(candidate.begin(), candidate.end(),
+                            path_vertices[w_index].begin(), path_vertices[w_index].end());
+                    if (better) {
+                        dist[w_index] = c_dist;
+                        edge_count[w_index] = c_edges;
+                        path_vertices[w_index].swap(candidate);
+                        boost::put(dist_map, w, c_dist);
+                        boost::put(pred_map, w, std::make_tuple(true, e));
+                        queue.update(w_index);
+                    }
+                    continue;
+                }
+                if (better) {
+                    dist[w_index] = c_dist;
+                    edge_count[w_index] = c_edges;
+                    make_candidate(u_index, w_index);
+                    path_vertices[w_index].swap(candidate);
+                    boost::put(dist_map, w, c_dist);
+                    boost::put(pred_map, w, std::make_tuple(true, e));
+                    queue.update(w_index);
                 }
             }
         }

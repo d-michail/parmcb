@@ -354,7 +354,7 @@ namespace parmcb {
                     std::tuple<bool, Edge>&> pred_map(
                     parmcb::detail::VertexIndexFunctor<Graph, std::tuple<bool, Edge> >(pred, _index_map));
 
-            lex_dijkstra(_g, _weight_map, _source, dist_map, pred_map);
+            lex_dijkstra_fast(_g, _weight_map, _source, dist_map, pred_map);
 
             // create tree nodes and mapping
             VertexIt vi, viend;

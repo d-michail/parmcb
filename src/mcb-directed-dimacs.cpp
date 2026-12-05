@@ -17,6 +17,7 @@
 #include <boost/thread.hpp>
 
 #include <parmcb/config.hpp>
+#include <parmcb/parmcb_approx_sva_directed.hpp>
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
 #include <parmcb/util.hpp>
@@ -36,6 +37,7 @@ int main(int argc, char *argv[]) {
             ("input-file", po::value<std::string>()->required(), "Input file (DIMACS format)")
             ("pairs", po::bool_switch()->default_value(false),
                     "Use first and second shortest paths, instead of Dijkstra on a graph with p levels per vertex")
+            ("k", po::value<int>(), "Compute a (2k-1)-approximate basis, for a positive integer k, using a spanner")
             ("error", po::value<double>()->default_value(0.375), "Acceptable error probability, in (0,1)")
             ("seed", po::value<std::uint64_t>(), "Seed of the random number generator")
             ("parallel", po::bool_switch()->default_value(false), "Use parallel execution (TBB)")
@@ -104,7 +106,27 @@ int main(int argc, char *argv[]) {
     std::list<std::list<std::pair<edge_descriptor, int>>> cycles;
     double mcb_weight;
     try {
-        if (vm["pairs"].as<bool>()) {
+        if (vm.count("k")) {
+            const int k = vm["k"].as<int>();
+            if (k < 1) {
+                std::cerr << "Invalid value of k, must be a positive integer." << std::endl;
+                return EXIT_FAILURE;
+            }
+            const bool pairs = vm["pairs"].as<bool>();
+            std::cout << "Using approximate MCB with a spanner, k = " << k << " (" << (2 * k - 1) << "-approximation), "
+                    << (pairs ? "first and second shortest paths" : "levels graph") << " for the spanner" << std::endl;
+            auto weight_map = get(boost::edge_weight, graph);
+#ifdef PARMCB_HAVE_TBB
+            if (parallel) {
+                mcb_weight = pairs ?
+                        parmcb::approx_mcb_dir_sva_signed_monte_carlo_tbb(graph, weight_map, k, std::back_inserter(cycles), error, seed) :
+                        parmcb::approx_mcb_sva_directed_tbb(graph, weight_map, k, std::back_inserter(cycles), error, seed);
+            } else
+#endif
+            mcb_weight = pairs ?
+                    parmcb::approx_mcb_dir_sva_signed_monte_carlo(graph, weight_map, k, std::back_inserter(cycles), error, seed) :
+                    parmcb::approx_mcb_sva_directed(graph, weight_map, k, std::back_inserter(cycles), error, seed);
+        } else if (vm["pairs"].as<bool>()) {
             std::cout << "Using MCB_DIR_SVA_SIGNED (first and second shortest paths)" << std::endl;
 #ifdef PARMCB_HAVE_TBB
             if (parallel) {

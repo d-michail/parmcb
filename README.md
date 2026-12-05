@@ -125,6 +125,25 @@ at most 2^62 for the level graph algorithm. Otherwise `std::invalid_argument` is
 not prime silently gave wrong results. Functions which take a prime and an integer type can use any built-in integer
 type, the 128-bit types, or `boost::multiprecision::cpp_int` for the first and second paths algorithm.
 
+#### Approximate minimum cycle basis of directed graphs
+
+For large graphs the exact algorithms are expensive. The functions `approx_mcb_sva_directed` and
+`approx_mcb_dir_sva_signed_monte_carlo`, with the fixed prime versions `approx_mcb_sva_directed_fixed_prime` and
+`approx_mcb_dir_sva_signed`, and the parallel versions with the suffix `_tbb`, compute for any integer k >= 1 a cycle
+basis with weight at most 2k-1 times the minimum, by running the exact algorithm on a much smaller graph, a
+(2k-1)-spanner of the underlying undirected graph. For every edge outside the spanner, the cycle made by the edge
+and a shortest path in the spanner is added. For k = 1 the result is an exact minimum cycle basis. The algorithm
+is described in the paper
+
+> T. Kavitha, K. Mehlhorn, D. Michail. New approximation algorithms for minimum cycle bases of graphs.
+> Algorithmica 59(4):471-488, 2011. (Preliminary version in STACS 2007.)
+
+in the extension to directed graphs of the paper (Theorem 3 there). The spanner has O(n^(1+1/k)) edges. The
+function takes the parameter k after the weight map. The result is always a cycle basis. The bound on its weight holds
+with probability at least 1 - error, as the exact algorithm on the spanner is randomized. The edge weights must be
+positive, and multiple edges, anti-parallel edges and loops are supported. For example
+`mcb-directed-dimacs --k 2 graph.gr` computes a 3-approximation.
+
 The function `is_directed_cycle_basis` (and `is_undirected_cycle_basis` for undirected graphs) from `verify.hpp`
 checks that a result is a cycle basis. It cannot check that it has minimum weight.
 

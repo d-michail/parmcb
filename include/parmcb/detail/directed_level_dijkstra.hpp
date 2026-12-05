@@ -11,12 +11,14 @@
 #include <cstdint>
 #include <functional>
 #include <queue>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
 #include <parmcb/detail/directed_search.hpp>
+#include <parmcb/detail/prime.hpp>
 
 namespace parmcb {
 
@@ -51,10 +53,35 @@ template<bool Parallel = false, class Graph, class W, class P>
 bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::vector<W> &weights,
         const std::vector<P> &x, const P &p, std::vector<std::pair<std::size_t, int>> &cycle, W &cycle_weight) {
 
+    /*
+     * A vertex of the graph with p levels, ordered by level and then by vertex.
+     */
+    struct Key {
+        std::uint64_t level;
+        std::uint64_t vertex;
+        bool operator==(const Key &o) const {
+            return level == o.level && vertex == o.vertex;
+        }
+        bool operator!=(const Key &o) const {
+            return !(*this == o);
+        }
+        bool operator>(const Key &o) const {
+            return level != o.level ? level > o.level : vertex > o.vertex;
+        }
+    };
+
+    struct KeyHash {
+        std::size_t operator()(const Key &k) const {
+            std::uint64_t h = k.level * 0x9E3779B97F4A7C15ULL;
+            h ^= k.vertex + 0x7F4A7C15ULL + (h << 6) + (h >> 2);
+            return static_cast<std::size_t>(h);
+        }
+    };
+
     struct Label {
         W dist;
         std::size_t num_edges;
-        std::uint64_t pred;
+        Key pred;
         std::size_t pred_edge;
         int pred_sign;
     };
@@ -62,7 +89,7 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
     struct QueueEntry {
         W dist;
         std::size_t num_edges;
-        std::uint64_t key;
+        Key key;
         bool operator>(const QueueEntry &o) const {
             if (dist < o.dist)
                 return false;
@@ -75,8 +102,12 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
         }
     };
 
+    // levels are numbers modulo p, and sums of two of them must not overflow
+    if (!(p >= 2) || !(static_cast<long double>(p) < static_cast<long double>(absolute_max_prime()))) {
+        throw std::invalid_argument("p must be a prime number smaller than 2^62");
+    }
+
     const std::uint64_t n = index.num_vertices();
-    const std::uint64_t level_stride = n;
     const std::uint64_t modulus = static_cast<std::uint64_t>(p);
     SharedBound<W> bound;
 
@@ -88,7 +119,7 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
 
         std::vector<unsigned char> settled(n, 0);
         std::vector<std::size_t> touched;
-        std::unordered_map<std::uint64_t, Label> labels;
+        std::unordered_map<Key, Label, KeyHash> labels;
         std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
 
         for (std::uint64_t s = begin; s < end; s++) {
@@ -99,8 +130,9 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
             }
             touched.clear();
 
-            labels[s] = Label { W(), 0, s, 0, 0 };
-            queue.push(QueueEntry { W(), 0, s });
+            const Key source_key { 0, s };
+            labels[source_key] = Label { W(), 0, source_key, 0, 0 };
+            queue.push(QueueEntry { W(), 0, source_key });
 
             while (!queue.empty()) {
                 const QueueEntry top = queue.top();
@@ -111,8 +143,8 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
                     continue; // stale entry
                 }
 
-                const std::uint64_t u = top.key % level_stride;
-                const std::uint64_t ul = top.key / level_stride;
+                const std::uint64_t u = top.key.vertex;
+                const std::uint64_t ul = top.key.level;
 
                 if (u == s && ul != 0) {
                     // found shortest closed walk from (s,0) to (s,l), l != 0
@@ -123,8 +155,8 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
                     found.source = s;
                     bound.improve(found.weight);
                     if (candidate_less(found, best)) {
-                        std::uint64_t k = top.key;
-                        while (k != s) {
+                        Key k = top.key;
+                        while (k != source_key) {
                             const Label &l = labels.at(k);
                             found.walk.emplace_back(l.pred_edge, l.pred_sign);
                             k = l.pred;
@@ -144,7 +176,7 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
                 for (const auto &arc : index.arcs(u)) {
                     const std::uint64_t xe = static_cast<std::uint64_t>(x[arc.edge]);
                     const std::uint64_t wl = (arc.sign > 0) ? (ul + xe) % modulus : (ul + modulus - xe) % modulus;
-                    const std::uint64_t wkey = wl * level_stride + arc.other;
+                    const Key wkey { wl, arc.other };
 
                     const W c = cur.dist + weights[arc.edge];
                     if (bound.exceeds(c)) {

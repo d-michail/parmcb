@@ -121,7 +121,7 @@ namespace parmcb {
 
         };
 
-        template<class Graph, class WeightMap>
+        template<class Graph, class WeightMap, bool ParallelUsingTBB = false>
         struct ISOCyclesBuilder {
 
             void operator()(const Graph &g, const WeightMap &weight_map,
@@ -135,18 +135,17 @@ namespace parmcb {
                 const VertexIndexMapType &index_map = boost::get(boost::vertex_index, g);
 
                 /*
-                 * Build all shortest path trees. Record which tree goes to which vertex.
+                 * Build all shortest path trees. Record which tree goes to which vertex. The tree of the i-th vertex
+                 * has identifier i, also when the trees are built in parallel.
                  */
                 std::vector<std::size_t> trees_index_map(boost::num_vertices(g));
+                std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> all_vertices;
                 VertexIt ui, uiend;
-                std::size_t next_tree = 0;
                 for (boost::tie(ui, uiend) = boost::vertices(g); ui != uiend; ++ui) {
-                    auto u = *ui;
-                    auto uindex = index_map[u];
-                    trees.push_back(std::make_shared<parmcb::SPTree<Graph, WeightMap>>(next_tree, g, boost::get(boost::vertex_index, g), weight_map, u));
-                    trees_index_map[uindex] = next_tree;
-                    next_tree++;
+                    trees_index_map[index_map[*ui]] = all_vertices.size();
+                    all_vertices.push_back(*ui);
                 }
+                build_trees(g, weight_map, all_vertices, trees);
 
                 /*
                  * Build all of Horton's candidate cycles
@@ -281,6 +280,35 @@ namespace parmcb {
                         is_in_output[component] = true;
                     }
                 }
+            }
+
+        private:
+
+            template<bool is_tbb_enabled = ParallelUsingTBB>
+            static void build_trees(const Graph &g, const WeightMap &weight_map,
+                    const std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> &vertices,
+                    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                    typename std::enable_if<!is_tbb_enabled>::type* = 0) {
+                for (std::size_t i = 0; i < vertices.size(); i++) {
+                    trees.push_back(std::make_shared<parmcb::SPTree<Graph, WeightMap>>(i, g,
+                            boost::get(boost::vertex_index, g), weight_map, vertices[i]));
+                }
+            }
+
+            template<bool is_tbb_enabled = ParallelUsingTBB>
+            static void build_trees(const Graph &g, const WeightMap &weight_map,
+                    const std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> &vertices,
+                    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                    typename std::enable_if<is_tbb_enabled>::type* = 0) {
+                const std::size_t first = trees.size();
+                trees.resize(first + vertices.size());
+                tbb::parallel_for(tbb::blocked_range<std::size_t>(0, vertices.size()),
+                        [&](const tbb::blocked_range<std::size_t> &r) {
+                            for (std::size_t i = r.begin(); i != r.end(); ++i) {
+                                trees[first + i] = std::make_shared<parmcb::SPTree<Graph, WeightMap>>(i, g,
+                                        boost::get(boost::vertex_index, g), weight_map, vertices[i]);
+                            }
+                        });
             }
         };
 

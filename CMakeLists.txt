@@ -142,6 +142,7 @@ set(
     "test_approx_weighted.cpp"
     "test_weighted_signed_search.cpp"
     "test_sptrees_lookup.cpp"
+    "test_lex_dijkstra.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})

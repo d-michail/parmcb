@@ -190,6 +190,47 @@ inline std::vector<EdgeSpec> random_edges(std::mt19937 &rng, std::size_t n, std:
     return edges;
 }
 
+/**
+ * Weight of a minimum cycle basis of an undirected graph, whose cycle space is over GF(2). Greedy algorithm over the
+ * simple cycles. The basis can be different from the one of the directed version of the problem, which is over Q.
+ */
+inline double minimum_cycle_basis_weight_gf2(std::size_t n, const std::vector<EdgeSpec> &edges, std::size_t *dimension = nullptr) {
+    auto cycles = Enumerator(n, edges).run();
+    std::stable_sort(cycles.begin(), cycles.end(), [](const Cycle &a, const Cycle &b) {
+        return a.weight < b.weight;
+    });
+
+    const std::size_t m = edges.size();
+    // rows reduced against a basis with pivots
+    std::vector<std::vector<unsigned char>> basis;
+    std::vector<std::size_t> pivot;
+    double total = 0.0;
+    std::size_t taken = 0;
+    for (const auto &c : cycles) {
+        std::vector<unsigned char> row(m);
+        for (std::size_t i = 0; i < m; i++)
+            row[i] = static_cast<unsigned char>(c.row[i] & 1);
+        for (std::size_t b = 0; b < basis.size(); b++) {
+            if (row[pivot[b]]) {
+                for (std::size_t i = 0; i < m; i++)
+                    row[i] ^= basis[b][i];
+            }
+        }
+        std::size_t p = 0;
+        while (p < m && !row[p])
+            p++;
+        if (p == m)
+            continue;
+        basis.push_back(row);
+        pivot.push_back(p);
+        total += c.weight;
+        taken++;
+    }
+    if (dimension)
+        *dimension = taken;
+    return total;
+}
+
 } // oracle
 
 #endif

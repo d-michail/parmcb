@@ -3,6 +3,7 @@ install(FILES
         forestindex.hpp 
         fp.hpp    
         parmcb_approx_sva_directed.hpp
+        parmcb_approx_sva_signed_unweighted.hpp
         parmcb_approx_sva_signed_tbb.hpp 
         parmcb_approx_sva_signed.hpp 
         parmcb_approx_sva_trees_tbb.hpp 
@@ -13,6 +14,7 @@ install(FILES
         parmcb.hpp 
         parmcb_dir_sva_signed.hpp
         parmcb_sva_directed.hpp
+        parmcb_sva_signed_unweighted.hpp
         verify.hpp
         sptrees.hpp 
         spvecfp.hpp

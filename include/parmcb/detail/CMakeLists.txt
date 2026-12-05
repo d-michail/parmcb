@@ -6,6 +6,7 @@ install(FILES
         directed_approx.hpp
         directed_search.hpp
         prime.hpp
+        unweighted_signed_bfs.hpp
         bfs.hpp 
         cycles.hpp 
         dijkstra.hpp 

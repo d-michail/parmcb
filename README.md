@@ -84,6 +84,23 @@ algorithm. If you have zero length edges you need to handle them in a preprocess
 
 
 
+### Unweighted Undirected Graphs
+
+If all edges have the same length, use the functions which do not take a weight map. They find the shortest cycles with
+a breadth first search instead of Dijkstra, and with buffers which are allocated once, which is much faster.
+
+- `mcb_sva_signed_unweighted` and `mcb_sva_signed_unweighted_tbb`: an exact minimum cycle basis. The result is
+  the sum of the lengths of the cycles, that is the number of edges of the cycles. 
+- `approx_mcb_sva_signed_unweighted` and `approx_mcb_sva_signed_unweighted_tbb`: a (2k-1)-approximate basis for any
+  integer k >= 1, with the spanner algorithm of the paper, as for directed graphs below. For k = 1 it is exact.
+
+For a random graph with 3000 vertices and 9000 edges, the exact basis of weight 36762 takes 3.0 seconds instead of
+132 seconds with `mcb_sva_signed` and all weights equal to one, and 0.7 seconds with the parallel version. Both give the
+same weight. The cycles are output as a `std::list<Edge>` each.
+Unlike the weighted algorithms, these support multiple edges and self-loops directly. The graph can be of any Boost
+graph type with a vertex index, the direction of the edges is ignored.
+The demo `mcb-unweighted-dimacs` reads a graph in DIMACS format, ignoring the weights.
+
 ### Directed Graphs
 
 A cycle of a directed graph is a cycle of the underlying undirected graph where every edge is traversed

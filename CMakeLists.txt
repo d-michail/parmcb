@@ -84,6 +84,7 @@ set(
     "approx-mcb-dimacs.cpp"
     "collection-stats-dimacs.cpp"
     "mcb-directed-dimacs.cpp"
+    "mcb-unweighted-dimacs.cpp"
 )
 foreach(demosourcefile ${DEMO_SOURCES})
     string(REPLACE ".cpp" "" demoname ${demosourcefile})
@@ -137,6 +138,7 @@ set(
     "test_tbb_concurrency.cpp"
     "test_directed_primes.cpp"
     "test_approx_mcb_directed.cpp"
+    "test_mcb_unweighted.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})
@@ -151,9 +153,9 @@ foreach(testsourcefile ${TEST_SOURCES})
 endforeach(testsourcefile ${TEST_SOURCES})
 
 if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
-   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-dimacs-mpi")
+   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs" "mcb-dimacs-mpi")
 else()
-   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs")
+   set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs")
 endif()
 
 install(TARGETS ${INSTALL_TARGETS}

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/detail/directed_search.hpp>
 #include <parmcb/detail/prime.hpp>
 
@@ -116,6 +117,7 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
      */
     auto search_range = [&](std::size_t begin, std::size_t end) {
         DirectedCandidate<W> best;
+        PARMCB_LOCAL_COUNTERS(counters);
 
         std::vector<unsigned char> settled(n, 0);
         std::vector<std::size_t> touched;
@@ -123,6 +125,7 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
         std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
 
         for (std::uint64_t s = begin; s < end; s++) {
+            PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
             labels.clear();
             queue = decltype(queue)();
             for (auto v : touched) {
@@ -172,6 +175,8 @@ bool shortest_nonorthogonal_cycle(const DirectedIndex<Graph> &index, const std::
                 if (settled[u]++ == 0) {
                     touched.push_back(u);
                 }
+
+                PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(u).size());
 
                 for (const auto &arc : index.arcs(u)) {
                     const std::uint64_t xe = static_cast<std::uint64_t>(x[arc.edge]);

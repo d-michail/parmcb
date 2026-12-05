@@ -20,6 +20,7 @@
 #include <parmcb/parmcb_approx_sva_directed.hpp>
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/verify.hpp>
 
@@ -34,6 +35,9 @@ int main(int argc, char *argv[]) {
         po::options_description desc("Options");
         desc.add_options()
             ("help,h", "Print help message")
+#ifdef PARMCB_PROFILING
+                ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file")
+#endif
             ("input-file", po::value<std::string>()->required(), "Input file (DIMACS format)")
             ("pairs", po::bool_switch()->default_value(false),
                     "Use first and second shortest paths, instead of Dijkstra on a graph with p levels per vertex")
@@ -101,6 +105,14 @@ int main(int argc, char *argv[]) {
     }
 #endif
 
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile")) {
+        parmcb::profile::reset();
+        parmcb::profile::set_command_line(argc, argv);
+        parmcb::profile::set_info("vertices", static_cast<std::uint64_t>(num_vertices(graph)));
+        parmcb::profile::set_info("edges", static_cast<std::uint64_t>(num_edges(graph)));
+    }
+#endif
     boost::timer::cpu_timer timer;
 
     std::list<std::list<std::pair<edge_descriptor, int>>> cycles;
@@ -153,6 +165,12 @@ int main(int argc, char *argv[]) {
     }
 
     timer.stop();
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile") && !parmcb::profile::write(vm["profile"].as<std::string>())) {
+        std::cerr << "Cannot write the profile file." << std::endl;
+        return EXIT_FAILURE;
+    }
+#endif
 
     std::cout << "MCB weight = " << mcb_weight << std::endl;
 

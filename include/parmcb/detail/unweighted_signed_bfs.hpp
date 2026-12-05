@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <parmcb/detail/directed_index.hpp>
+#include <parmcb/profile.hpp>
 
 /**
  * @file
@@ -70,6 +71,8 @@ public:
         }
 
         reset();
+        PARMCB_LOCAL_COUNTERS(counters);
+        PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
         for (int side = 0; side < 2; side++) {
             _dist[side][source[side]] = 0;
             _touched[side].push_back(source[side]);
@@ -103,6 +106,7 @@ public:
                     continue;
                 }
                 const std::uint32_t u_sign = u2 & 1u;
+                PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, index.arcs(u2 >> 1).size());
                 for (const auto &arc : index.arcs(u2 >> 1)) {
                     const std::uint32_t r = rank[arc.edge];
                     if (r != NOT_SIGNED && r >= hidden_from) {

@@ -23,6 +23,7 @@
 
 #include <parmcb/detail/dijkstra.hpp>
 #include <parmcb/detail/util.hpp>
+#include <parmcb/profile.hpp>
 
 namespace parmcb {
 
@@ -317,6 +318,8 @@ namespace parmcb {
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
         typedef typename boost::property_traits<DistanceMap>::value_type DistanceType;
 
+        PARMCB_LOCAL_COUNTERS(counters);
+        PARMCB_LOCAL_COUNT(counters, COUNTER_SEARCHES, 1);
         const auto index_map = boost::get(boost::vertex_index, g);
         const std::size_t n = boost::num_vertices(g);
         std::vector<Vertex> vertex_of(n);
@@ -364,10 +367,12 @@ namespace parmcb {
         while (!queue.empty()) {
             const std::size_t u_index = queue.top();
             queue.pop();
+            PARMCB_LOCAL_COUNT(counters, COUNTER_FRONTIER_SCANS, 1);
 
             const Vertex u = vertex_of[u_index];
             auto eiRange = boost::out_edges(u, g);
             for (auto ei = eiRange.first; ei != eiRange.second; ++ei) {
+                PARMCB_LOCAL_COUNT(counters, COUNTER_ARCS_SCANNED, 1);
                 auto e = *ei;
                 Vertex w = boost::target(e, g);
                 if (w == u) {
@@ -395,6 +400,7 @@ namespace parmcb {
                     boost::put(dist_map, w, c_dist);
                     boost::put(pred_map, w, std::make_tuple(true, e));
                     queue.push(w_index);
+                    PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_PUSHES, 1);
                     continue;
                 }
 
@@ -417,6 +423,7 @@ namespace parmcb {
                         boost::put(dist_map, w, c_dist);
                         boost::put(pred_map, w, std::make_tuple(true, e));
                         queue.update(w_index);
+                        PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_UPDATES, 1);
                     }
                     continue;
                 }
@@ -428,6 +435,7 @@ namespace parmcb {
                     boost::put(dist_map, w, c_dist);
                     boost::put(pred_map, w, std::make_tuple(true, e));
                     queue.update(w_index);
+                        PARMCB_LOCAL_COUNT(counters, COUNTER_QUEUE_UPDATES, 1);
                 }
             }
         }

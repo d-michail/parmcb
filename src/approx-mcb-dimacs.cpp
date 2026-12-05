@@ -19,6 +19,7 @@
 #include <parmcb/config.hpp>
 #include <parmcb/parmcb.hpp>
 #include <parmcb/parmcb_approx_sva_signed_unweighted.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/wrappers.hpp>
 
@@ -93,6 +94,9 @@ int main(int argc, char *argv[]) {
                 ("parallel,p", po::value<bool>()->default_value(true), "Use parallelization")
                 ("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")
                 ("cores", po::value<int>()->default_value(0), "Number of cores")
+#ifdef PARMCB_PROFILING
+                ("profile", po::value<std::string>(), "Write the measurements of the phases and the operations to this JSON file")
+#endif
                 ("input-file,I",po::value<std::string>(), "Input filename");
         // @formatter:on
         po::positional_options_description pos_desc;
@@ -167,6 +171,14 @@ int main(int argc, char *argv[]) {
 #endif
 
 
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile")) {
+        parmcb::profile::reset();
+        parmcb::profile::set_command_line(argc, argv);
+        parmcb::profile::set_info("vertices", static_cast<std::uint64_t>(num_vertices(graph)));
+        parmcb::profile::set_info("edges", static_cast<std::uint64_t>(num_edges(graph)));
+    }
+#endif
     boost::timer::cpu_timer timer;
     std::list<std::list<edge_descriptor>> cycles;
     double mcb_weight;
@@ -194,6 +206,12 @@ int main(int argc, char *argv[]) {
     }
 
     timer.stop();
+#ifdef PARMCB_PROFILING
+    if (vm.count("profile") && !parmcb::profile::write(vm["profile"].as<std::string>())) {
+        std::cerr << "Cannot write the profile file." << std::endl;
+        return EXIT_FAILURE;
+    }
+#endif
 
     std::cout << "MCB weight = " << mcb_weight << std::endl;
 

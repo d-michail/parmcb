@@ -33,6 +33,7 @@
 #include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
 #include <parmcb/forestindex.hpp>
+#include <parmcb/profile.hpp>
 #include <parmcb/spvecgf2.hpp>
 #include <parmcb/util.hpp>
 
@@ -201,6 +202,9 @@ namespace parmcb {
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
         typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
+        PARMCB_PHASE(phase_total, PHASE_TOTAL);
+        PARMCB_PHASE(phase_index, PHASE_INDEX);
+
         /*
          * Index the graph
          */
@@ -227,6 +231,9 @@ namespace parmcb {
             }
         });
 
+        PARMCB_PHASE_END(phase_index);
+        PARMCB_PHASE(phase_setup, PHASE_SETUP);
+
         /*
          * Initialize updater of support vectors.
          */
@@ -242,6 +249,7 @@ namespace parmcb {
          */
         WeightType mcb_weight = WeightType();
         parmcb::detail::OddCycleFinder<Graph, WeightMap> odd_cycle_finder(g, weight_map, forest_index, vertices);
+        PARMCB_PHASE_END(phase_setup);
         for (std::size_t k = 0; k < csd; k++) {
 #ifdef PARMCB_LOGGING
             if (k % 250 == 0) {
@@ -252,31 +260,41 @@ namespace parmcb {
             /*
              * Choose the sparsest support heuristic
              */
+            PARMCB_PHASE(phase_heuristic, PHASE_HEURISTIC);
             sva_updater.min_support_heuristic(k);
+            PARMCB_PHASE_END(phase_heuristic);
 
             /*
              * Compute shortest odd cycle
              */
             cycle_timer.resume();
+            PARMCB_PHASE(phase_search, PHASE_SEARCH);
             auto cycle = odd_cycle_finder.find(support[k]);
             cycle_timer.stop();
+            PARMCB_PHASE_END(phase_search);
 
             /*
              * Update support vectors
              */
             support_timer.resume();
+            PARMCB_PHASE(phase_update, PHASE_SUPPORT_UPDATE);
             std::set<std::size_t> cyclek;
             convert_edges(std::get<0>(cycle), std::inserter(cyclek, cyclek.end()), forest_index);
             sva_updater.update(k, cyclek);
             support_timer.stop();
+            PARMCB_PHASE_END(phase_update);
 
             /*
              * Report cycle
              */
+            PARMCB_PHASE(phase_output, PHASE_OUTPUT);
             std::list<Edge> cyclek_edgelist;
             std::copy(std::get<0>(cycle).begin(), std::get<0>(cycle).end(), std::back_inserter(cyclek_edgelist));
             *out++ = cyclek_edgelist;
             mcb_weight += std::get<1>(cycle);
+            PARMCB_PHASE_END(phase_output);
+            PARMCB_COUNT(COUNTER_ITERATIONS, 1);
+            PARMCB_ITERATION();
         }
 
 #ifdef PARMCB_LOGGING

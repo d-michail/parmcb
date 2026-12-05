@@ -4,6 +4,7 @@ install(FILES
         fp.hpp    
         parmcb_approx_sva_directed.hpp
         parmcb_approx_sva_iso_bs.hpp
+        parmcb_sva_landmark_trees.hpp
         parmcb_approx_sva_signed_unweighted.hpp
         parmcb_approx_sva_signed_tbb.hpp 
         parmcb_approx_sva_signed.hpp 

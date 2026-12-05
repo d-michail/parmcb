@@ -64,6 +64,21 @@ auto create_algo(const po::variables_map& vm) {
                 std::cout << "Using MCB_SVA_ISO_BINARY_SEARCH" << std::endl;
                 mcb_weight = parmcb::mcb_sva_iso_binary_search(graph, weight_map, out, error, seed, 16, combinations);
             }
+        } else if (vm["landmarktrees"].as<bool>()) {
+            // the 2-approximation with landmarks
+            const std::uint64_t seed = vm["seed"].as<std::uint64_t>() != 0 ? vm["seed"].as<std::uint64_t>() : std::random_device { }();
+            const std::size_t landmarks = vm["landmarks"].as<std::size_t>();
+            if (vm["parallel"].as<bool>()) {
+    #ifdef PARMCB_HAVE_TBB
+                std::cout << "Using APPROX2_MCB_SVA_LANDMARK_TREES_TBB (a 2-approximation)" << std::endl;
+                mcb_weight = parmcb::approx2_mcb_sva_landmark_trees_tbb(graph, weight_map, out, seed, landmarks);
+    #else
+                std::cerr << "TBB not supported, bailing out." << std::endl;
+    #endif
+            } else {
+                std::cout << "Using APPROX2_MCB_SVA_LANDMARK_TREES (a 2-approximation)" << std::endl;
+                mcb_weight = parmcb::approx2_mcb_sva_landmark_trees(graph, weight_map, out, seed, landmarks);
+            }
         } else if (vm["hortontrees"].as<bool>()) {
             if (vm["parallel"].as<bool>()) {
     #ifdef PARMCB_HAVE_TBB
@@ -123,9 +138,11 @@ int main(int argc, char *argv[]) {
                 ("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")
                 ("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")
                 ("hortontrees", po::value<bool>()->default_value(false), "Use the cycles collection of Horton, which has the trees of all the vertices")
+                ("landmarktrees", po::value<bool>()->default_value(false), "Compute a basis of weight at most twice the minimum with the cycles of landmark vertices")
+                ("landmarks", po::value<std::size_t>()->default_value(0), "Number of landmarks of the landmark algorithm, zero for the sample of the paper")
                 ("isobinarysearch", po::value<bool>()->default_value(false), "Use the randomized algorithm which searches the isometric cycles with a binary search")
                 ("error", po::value<double>()->default_value(1e-6), "Error probability of the binary search algorithm")
-                ("seed", po::value<std::uint64_t>()->default_value(0), "Seed of the binary search algorithm, zero for a random one")
+                ("seed", po::value<std::uint64_t>()->default_value(0), "Seed of the binary search and of the landmark algorithms, zero for a random one")
                 ("combinations", po::value<std::size_t>()->default_value(0), "Random combinations per node of the binary search algorithm, zero to choose from the error probability")
                 ("parallel,p", po::value<bool>()->default_value(true), "Use parallelization")
                 ("printcycles", po::value<bool>()->default_value(false)->implicit_value(true), "Print cycles")

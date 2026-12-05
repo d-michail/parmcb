@@ -252,6 +252,32 @@ with the same seed. The cycles of the undirected algorithms are the same sets of
 inside a cycle is the one of a set of edges of the spanner, which depends on the memory. The demos `mcb-dimacs-mpi`
 and `mcb-directed-dimacs-mpi` have the option `--k`.
 
+### A 2-approximation with landmarks
+
+`approx2_mcb_sva_landmark_trees` and `approx2_mcb_sva_landmark_trees_tbb` implement the 2-approximation algorithm
+of Section 4 of
+
+> T. Kavitha, K. Mehlhorn, D. Michail. New approximation algorithms for minimum cycle bases of graphs.
+> Algorithmica 59(4):471-488, 2011.
+
+for undirected graphs. They return a cycle basis of weight at most twice the minimum, for any weights. The collection
+of candidate cycles has the cycles of every edge with a small set of landmark vertices, and the cycles of every edge
+which touches the bunch of a vertex, which are the vertices closer to it than any landmark. The basis is then chosen
+among them with the support vector algorithm, as for the other tree algorithms.
+
+* The weight guarantee is deterministic and holds for any landmarks. The landmarks, which are chosen at random with
+  the sample of Thorup and Zwick from the paper, only change the number of candidate cycles, and with it the running
+  time. The parameter `landmarks` chooses that number instead, uniformly at random. The `seed` makes the choice
+  repeatable, and the parallel version gives the same cycles as the sequential one with the same parameters.
+* The cycles of a landmark include the ones whose two shortest paths start with the same edge, which are the cycles
+  of closed walks through the last vertex which the paths share. They are needed for the collection to contain a
+  basis, and they are the only candidates which are not simple cycles of the tree.
+* The graph must have no loops and no multiple edges, as the other algorithms with trees.
+* In practice the weight is very close to the minimum. The speed relative to the other algorithms depends on the graph,
+  and the algorithms which are exact and use the binary search over the isometric cycles are usually as fast or faster.
+  The advantage of this one is the deterministic guarantee, without a probability of error.
+* The demo `mcb-dimacs` has the options `--landmarktrees`, `--landmarks` and `--seed`.
+
 ## Certificates of optimality
 
 The algorithms for undirected graphs which use the support vector approach can output a certificate that the basis has

@@ -29,13 +29,14 @@
 #include <parmcb/spvecgf2.hpp>
 #include <parmcb/detail/fvs.hpp>
 #include <parmcb/detail/cycles.hpp>
+#include <parmcb/detail/support_update.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/mpi/sptrees.hpp>
 
 namespace parmcb {
 
     template<class Graph, class WeightMap, class CycleOutputIterator, class CyclesBuilder, bool ParallelUsingTBB>
-    typename boost::property_traits<WeightMap>::value_type _mcb_sva_trees_mpi(const Graph &g, WeightMap weight_map,
+    typename boost::property_traits<WeightMap>::value_type _mcb_sva_trees_mpi(const Graph &g, const WeightMap &weight_map,
             CycleOutputIterator out, boost::mpi::communicator &world) {
 
         typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
@@ -56,12 +57,15 @@ namespace parmcb {
 #endif
 
         /*
-         * Initialize support vectors
+         * Initialize support vectors and sva updater.
          */
-        std::vector<SpVecGF2<std::size_t>> support;
-        for (std::size_t k = 0; k < csd; k++) {
-            support.emplace_back(k);
-        }
+        tbb::concurrent_vector<SpVecGF2<std::size_t>> support;
+        parmcb::detail::SupportVectorUpdater<tbb::concurrent_vector<SpVecGF2<std::size_t>>, true> sva_updater(support);        
+        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, csd), [&](const tbb::blocked_range<std::size_t> &r) {
+            for (std::size_t i = r.begin(); i != r.end(); ++i) {
+                support.push_back(SpVecGF2<std::size_t> { i });
+            }
+        });
 
         /**
          * Scatter candidate cycles
@@ -71,7 +75,7 @@ namespace parmcb {
             /*
              * Compute all vertex-edge candidate pairs
              */
-            std::vector<parmcb::SPTree<Graph, WeightMap>> trees;
+            std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
             std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
             CyclesBuilder cycles_builder;
             cycles_builder(g, weight_map, trees, cycles);
@@ -126,12 +130,12 @@ namespace parmcb {
         /*
          * Build trees for local candidate cycles
          */
-        std::vector<parmcb::SPTree<Graph, WeightMap>> trees;
+        std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
         std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
         for (auto const &p : perVertexCandidates) {
-            SPTree<Graph, WeightMap> tree(trees.size(), g, boost::get(boost::vertex_index, g), weight_map, p.first);
+            auto tree = std::make_shared<SPTree<Graph, WeightMap>>(trees.size(), g, boost::get(boost::vertex_index, g), weight_map, p.first);
             trees.push_back(tree);
-            std::vector<CandidateCycle<Graph, WeightMap>> tree_cycles = tree.create_candidate_cycles(p.second.begin(),
+            std::vector<CandidateCycle<Graph, WeightMap>> tree_cycles = (*tree).create_candidate_cycles(p.second.begin(),
                     p.second.end());
             cycles.insert(cycles.end(), tree_cycles.begin(), tree_cycles.end());
         }
@@ -161,6 +165,7 @@ namespace parmcb {
 
             // broadcast support vector
             if (world.rank() == 0) {
+                sva_updater.min_support_heuristic(k);
                 boost::mpi::broadcast(world, support[k], 0);
             } else {
                 SpVecGF2<std::size_t> received;
@@ -190,11 +195,7 @@ namespace parmcb {
                 for (std::size_t e : global_min_odd_cycle.edges) {
                     cyclek.insert(e);
                 }
-                for (std::size_t l = k + 1; l < csd; l++) {
-                    if (support[l] * cyclek == 1) {
-                        support[l] += support[k];
-                    }
-                }
+                sva_updater.update(k, cyclek);
 
                 std::list<Edge> cyclek_edgelist;
                 convert_edges(global_min_odd_cycle.edges, std::inserter(cyclek_edgelist, cyclek_edgelist.end()),
@@ -215,21 +216,21 @@ namespace parmcb {
     }
 
     template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_fvs_trees_mpi(const Graph &g, WeightMap weight_map,
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_fvs_trees_mpi(const Graph &g, const WeightMap &weight_map,
             CycleOutputIterator out, boost::mpi::communicator &world) {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
-                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap>, false>(g, weight_map, out, world);
+                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap, false>, false>(g, weight_map, out, world);
     }
 
     template<class Graph, class WeightMap, class CycleOutputIterator>
     typename boost::property_traits<WeightMap>::value_type mcb_sva_fvs_trees_tbb_mpi(const Graph &g,
-            WeightMap weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
-                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap>, true>(g, weight_map, out, world);
+                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap, true>, true>(g, weight_map, out, world);
     }
 
     template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_trees_mpi(const Graph &g, WeightMap weight_map,
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_trees_mpi(const Graph &g, const WeightMap &weight_map,
             CycleOutputIterator out, boost::mpi::communicator &world) {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
                 parmcb::detail::ISOCyclesBuilder<Graph, WeightMap>, false>(g, weight_map, out, world);
@@ -237,7 +238,7 @@ namespace parmcb {
 
     template<class Graph, class WeightMap, class CycleOutputIterator>
     typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_trees_tbb_mpi(const Graph &g,
-            WeightMap weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
                 parmcb::detail::ISOCyclesBuilder<Graph, WeightMap>, true>(g, weight_map, out, world);
     }

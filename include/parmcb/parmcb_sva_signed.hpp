@@ -21,6 +21,7 @@
 
 #include <parmcb/config.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
+#include <parmcb/detail/support_update.hpp>
 #include <parmcb/forestindex.hpp>
 #include <parmcb/spvecgf2.hpp>
 #include <parmcb/util.hpp>
@@ -28,7 +29,7 @@
 namespace parmcb {
 
     template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed(const Graph &g, WeightMap weight_map,
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed(const Graph &g, const WeightMap &weight_map,
             CycleOutputIterator out) {
 
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
@@ -49,6 +50,11 @@ namespace parmcb {
             support.emplace_back(k);
         }
 
+        /*
+         * Initialize updater of support vectors.
+         */
+        parmcb::detail::SupportVectorUpdater<std::vector<SpVecGF2<std::size_t>>, false> sva_updater(support);
+
         boost::timer::cpu_timer cycle_timer;
         cycle_timer.stop();
         boost::timer::cpu_timer support_timer;
@@ -62,17 +68,7 @@ namespace parmcb {
             /*
              * Choose the sparsest support heuristic
              */
-            auto min_support = k;
-            for (auto r = k + 1; r < csd; ++r) {
-                if (support[r].size() < support[min_support].size())
-                    min_support = r;
-                if (support[min_support].size() < 5) {
-                    break;
-                }
-            }
-            if (min_support != k) {  // swap
-                std::swap(support[k], support[min_support]);
-            }
+            sva_updater.min_support_heuristic(k);
 
             /*
              * Compute shortest odd cycle
@@ -128,11 +124,7 @@ namespace parmcb {
             support_timer.resume();
             std::set<std::size_t> cyclek;
             convert_edges(std::get<0>(best), std::inserter(cyclek, cyclek.end()), forest_index);
-            for (std::size_t l = k + 1; l < csd; l++) {
-                if (support[l] * cyclek == 1) {
-                    support[l] += support[k];
-                }
-            }
+            sva_updater.update(k, cyclek);
             support_timer.stop();
 
             /*

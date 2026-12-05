@@ -1,1 +1,15 @@
-install(FILES cycles.hpp dijkstra.hpp bfs.hpp fvs.hpp lex_dijkstra.hpp signed_dijkstra.hpp spanning_forest.hpp util.hpp approx_spanner.hpp directed_index.hpp directed_level_dijkstra.hpp DESTINATION include/parmcb/detail)
+install(FILES 
+        approx_spanner.hpp 
+        dir_cycles_dijkstra.hpp
+        directed_index.hpp
+        directed_level_dijkstra.hpp
+        bfs.hpp 
+        cycles.hpp 
+        dijkstra.hpp 
+        fvs.hpp 
+        lex_dijkstra.hpp 
+        signed_dijkstra.hpp 
+        spanning_forest.hpp 
+        support_update.hpp
+        util.hpp 
+        DESTINATION include/parmcb/detail)

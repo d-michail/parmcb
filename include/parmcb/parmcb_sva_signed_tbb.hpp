@@ -7,6 +7,7 @@
 //          https://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -23,11 +24,13 @@
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 #include <tbb/concurrent_vector.h>
+#include <tbb/enumerable_thread_specific.h>
 #include <tbb/task_group.h>
 #endif
 
 #include <parmcb/config.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
+#include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
 #include <parmcb/forestindex.hpp>
 #include <parmcb/spvecgf2.hpp>
@@ -43,10 +46,15 @@ namespace parmcb {
             typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
             typedef typename boost::property_traits<WeightMap>::value_type WeightType;
 
+            typedef WeightedSignedGraph<Graph, WeightMap> SearchGraph;
+            typedef typename SearchGraph::Workspace SearchWorkspace;
+
             OddCycleFinder(const Graph &g, const WeightMap &weight_map, const ForestIndex<Graph> &forest_index,
                     const std::vector<Vertex> &vertices) :
                     g(g), weight_map(weight_map), forest_index(forest_index), vertices(vertices), compare(
-                            std::less<WeightType>()) {
+                            std::less<WeightType>()), search_graph(g, weight_map), workspaces([this]() {
+                        return SearchWorkspace(search_graph);
+                    }) {
             }
 
             std::tuple<std::set<Edge>, WeightType, bool> find(const SpVecGF2<std::size_t> &support) {
@@ -66,8 +74,10 @@ namespace parmcb {
 
                 auto se_v = boost::source(se, g);
                 auto se_u = boost::target(se, g);
-                auto res = bidirectional_signed_dijkstra(g, weight_map, std::set<Edge> { }, std::set<Edge> { se }, true,
-                        se_v, true, se_u, true, std::get<2>(best), std::get<1>(best));
+                const std::vector<std::uint8_t> no_signed_edges(search_graph.num_edges(), 0);
+                const std::vector<std::uint8_t> hidden_flags = search_graph.make_flags(std::set<Edge> { se });
+                auto res = search_graph.find(workspaces.local(), se_v, true, se_u, true, no_signed_edges,
+                        &hidden_flags, std::get<2>(best), std::get<1>(best));
                 if (std::get<2>(res) && std::get<0>(res).find(se) == std::get<0>(res).end()) {
                     std::get<1>(res) += boost::get(weight_map, se);
                     if (!std::get<2>(best) || compare(std::get<1>(res), std::get<1>(best))) {
@@ -95,14 +105,14 @@ namespace parmcb {
                     return c2;
                 };
 
+                const std::vector<std::uint8_t> signed_flags = search_graph.make_flags(signed_edges);
                 return tbb::parallel_reduce(tbb::blocked_range<std::size_t>(0, boost::num_vertices(g)),
                         std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                         [&](tbb::blocked_range<std::size_t> r, auto running_min) {
+                            SearchWorkspace &workspace = workspaces.local();
                             for (std::size_t i = r.begin(); i < r.end(); i++) {
                                 auto v = vertices[i];
-                                const bool use_hidden_edges = false;
-                                auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges,
-                                        std::set<Edge> { }, use_hidden_edges, v, true, v, false,
+                                auto res = search_graph.find(workspace, v, true, v, false, signed_flags, nullptr,
                                         std::get<2>(running_min), std::get<1>(running_min));
                                 if (std::get<2>(res)
                                         && (!std::get<2>(running_min)
@@ -136,26 +146,27 @@ namespace parmcb {
                     return c2;
                 };
 
-                std::map<Edge, std::set<Edge>> hidden_edges_per_edge;
-                std::vector<Edge> signed_edges_as_vector;
-                std::set<Edge> tmp_signed_edges = signed_edges;
-                while (!tmp_signed_edges.empty()) {
-                    auto bit = tmp_signed_edges.begin();
-                    hidden_edges_per_edge.insert(std::make_pair(*bit, tmp_signed_edges));
-                    signed_edges_as_vector.push_back(*bit);
-                    tmp_signed_edges.erase(bit);
-                }
+                // The i-th signed edge, in the order of the set, is searched with the signed edges from the i-th
+                // on hidden, that is the edge itself and all the ones after it.
+                std::vector<Edge> signed_edges_as_vector(signed_edges.begin(), signed_edges.end());
+                std::vector<std::size_t> signed_edge_numbers;
+                for (const Edge &e : signed_edges_as_vector)
+                    signed_edge_numbers.push_back(search_graph.number_of(e));
+                const std::vector<std::uint8_t> signed_flags = search_graph.make_flags(signed_edges);
                 return tbb::parallel_reduce(tbb::blocked_range<std::size_t>(0, signed_edges_as_vector.size()),
                         std::make_tuple(std::set<Edge>(), (std::numeric_limits<WeightType>::max)(), false),
                         [&](tbb::blocked_range<std::size_t> r, auto running_min) {
+                            SearchWorkspace &workspace = workspaces.local();
+                            std::vector<std::uint8_t> hidden_flags;
                             for (std::size_t i = r.begin(); i < r.end(); i++) {
                                 auto se = signed_edges_as_vector.at(i);
                                 auto se_v = boost::source(se, g);
                                 auto se_u = boost::target(se, g);
-                                auto hidden_edges = hidden_edges_per_edge.at(se);
-                                auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges, hidden_edges,
-                                        true, se_v, true, se_u, true, std::get<2>(running_min),
-                                        std::get<1>(running_min));
+                                hidden_flags = signed_flags;
+                                for (std::size_t j = 0; j < i; j++)
+                                    hidden_flags[signed_edge_numbers[j]] = 0;
+                                auto res = search_graph.find(workspace, se_v, true, se_u, true, signed_flags,
+                                        &hidden_flags, std::get<2>(running_min), std::get<1>(running_min));
                                 if (std::get<2>(res) && std::get<0>(res).find(se) == std::get<0>(res).end()) {
                                     std::get<1>(res) += boost::get(weight_map, se);
                                     if (!std::get<2>(running_min)
@@ -175,6 +186,8 @@ namespace parmcb {
             const ForestIndex<Graph> &forest_index;
             const std::vector<Vertex> &vertices;
             const std::less<WeightType> compare;
+            SearchGraph search_graph;
+            tbb::enumerable_thread_specific<SearchWorkspace> workspaces;
         };
 
     }

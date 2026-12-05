@@ -12,6 +12,7 @@
 #include <boost/timer/timer.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -21,6 +22,7 @@
 
 #include <parmcb/config.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
+#include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
 #include <parmcb/forestindex.hpp>
 #include <parmcb/spvecgf2.hpp>
@@ -55,6 +57,12 @@ namespace parmcb {
          */
         parmcb::detail::SupportVectorUpdater<std::vector<SpVecGF2<std::size_t>>, false> sva_updater(support);
 
+        /*
+         * Shortest path search, with memory which is allocated once and used by all the searches.
+         */
+        parmcb::detail::WeightedSignedGraph<Graph, WeightMap> search_graph(g, weight_map);
+        parmcb::detail::WeightedSignedWorkspace<Graph, WeightType> search_workspace(search_graph);
+
         boost::timer::cpu_timer cycle_timer;
         cycle_timer.stop();
         boost::timer::cpu_timer support_timer;
@@ -79,14 +87,14 @@ namespace parmcb {
                     (std::numeric_limits<WeightType>::max)(), false);
             std::set<Edge> signed_edges;
             convert_edges(support[k], std::inserter(signed_edges, signed_edges.end()), forest_index);
+            const std::vector<std::uint8_t> signed_flags = search_graph.make_flags(signed_edges);
 
             if (signed_edges.size() >= boost::num_vertices(g)) {
                 VertexIt vi, viend;
                 for (boost::tie(vi, viend) = boost::vertices(g); vi != viend; ++vi) {
                     auto v = *vi;
-                    const bool use_hidden_edges = false;
-                    auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges, std::set<Edge> { },
-                            use_hidden_edges, v, true, v, false, std::get<2>(best), std::get<1>(best));
+                    auto res = search_graph.find(search_workspace, v, true, v, false, signed_flags, nullptr,
+                            std::get<2>(best), std::get<1>(best));
                     if (std::get<2>(res) && (!std::get<2>(best) || compare(std::get<1>(res), std::get<1>(best)))) {
                         best = res;
                         assert(std::get<2>(best));
@@ -96,15 +104,14 @@ namespace parmcb {
                 /*
                  * Heuristic in case number of signed edges is small compared to the number of vertices.
                  */
-                std::set<Edge> hidden_edges;
-                std::copy(signed_edges.begin(), signed_edges.end(), std::inserter(hidden_edges, hidden_edges.begin()));
+                std::vector<std::uint8_t> hidden_flags = signed_flags;
                 for (auto sei = signed_edges.begin(); sei != signed_edges.end(); ++sei) {
                     auto se = *sei;
                     auto se_v = boost::source(se, g);
                     auto se_u = boost::target(se, g);
-                    auto res = bidirectional_signed_dijkstra(g, weight_map, signed_edges, hidden_edges, true, se_v,
-                            true, se_u, true, std::get<2>(best), std::get<1>(best));
-                    hidden_edges.erase(hidden_edges.begin());
+                    auto res = search_graph.find(search_workspace, se_v, true, se_u, true, signed_flags,
+                            &hidden_flags, std::get<2>(best), std::get<1>(best));
+                    hidden_flags[search_graph.number_of(se)] = 0;
                     if (std::get<2>(res) && std::get<0>(res).find(se) == std::get<0>(res).end()) {
                         std::get<1>(res) += boost::get(weight_map, se);
                         if (!std::get<2>(best) || compare(std::get<1>(res), std::get<1>(best))) {

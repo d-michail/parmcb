@@ -140,6 +140,7 @@ set(
     "test_approx_mcb_directed.cpp"
     "test_mcb_unweighted.cpp"
     "test_approx_weighted.cpp"
+    "test_weighted_signed_search.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})
@@ -152,6 +153,29 @@ foreach(testsourcefile ${TEST_SOURCES})
     target_link_libraries(${testname} ${TBB_LIBRARIES})
     add_test(NAME ${testname} COMMAND ${testname})
 endforeach(testsourcefile ${TEST_SOURCES})
+
+# Tests of the MPI algorithms, which are programs for mpirun. They run with several numbers of processes, more than the
+# cores are not a problem.
+if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
+    add_executable(test_mcb_mpi ${PROJECT_SOURCE_DIR}/test/test_mcb_mpi.cpp)
+    target_include_directories(test_mcb_mpi PUBLIC ${PROJECT_SOURCE_DIR}/include)
+    target_include_directories(test_mcb_mpi PUBLIC ${Boost_INCLUDE_DIRS})
+    target_link_libraries(test_mcb_mpi Boost::timer Boost::thread Boost::mpi)
+    target_include_directories(test_mcb_mpi PUBLIC ${TBB_INCLUDE_DIRS})
+    target_compile_definitions(test_mcb_mpi PUBLIC ${TBB_DEFINITIONS})
+    target_link_libraries(test_mcb_mpi ${TBB_LIBRARIES})
+    target_include_directories(test_mcb_mpi PUBLIC ${MPI_C_INCLUDE_PATH})
+    target_link_libraries(test_mcb_mpi MPI::MPI_CXX)
+    foreach(nprocs 1 2 3 4 7)
+        add_test(NAME test_mcb_mpi_${nprocs}
+                COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${nprocs} ${MPIEXEC_PREFLAGS}
+                        $<TARGET_FILE:test_mcb_mpi> ${MPIEXEC_POSTFLAGS})
+        # Open MPI refuses to start more processes than cores, unless it is told to. Other implementations ignore this.
+        set_tests_properties(test_mcb_mpi_${nprocs} PROPERTIES
+                ENVIRONMENT "OMPI_MCA_rmaps_base_oversubscribe=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1"
+                TIMEOUT 600)
+    endforeach(nprocs)
+endif()
 
 if(PARMCB_HAVE_TBB AND PARMCB_HAVE_MPI)
    set(INSTALL_TARGETS "parmcb" "mcb-dimacs" "mcb-directed-dimacs" "mcb-unweighted-dimacs" "mcb-dimacs-mpi")

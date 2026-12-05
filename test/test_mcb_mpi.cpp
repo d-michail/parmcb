@@ -35,6 +35,8 @@
 #include <parmcb/mpi/parmcb.hpp>
 #include <parmcb/parmcb_sva_signed.hpp>
 #include <parmcb/verify.hpp>
+#include <parmcb/verify_minimum.hpp>
+#include <functional>
 
 #include "directed_oracle.hpp"
 
@@ -107,6 +109,29 @@ std::size_t dimension_of(const Graph &g) {
     return num_edges(g) - num_vertices(g) + connected_components(g, &component[0]);
 }
 
+typedef std::back_insert_iterator<std::vector<Cycle>> Out;
+typedef std::function<double(const Graph &, const property_map<Graph, edge_weight_t>::type &, Out, Out, mpi::communicator &)>
+        CertifiedAlgorithm;
+
+struct CertifiedEntry {
+    const char *name;
+    CertifiedAlgorithm algorithm;
+};
+
+/* the algorithms which output the certificate of optimality, with the cycles and the certificate on rank 0 */
+const CertifiedEntry certified_algorithms[] = {
+    { "signed graph", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_signed_tbb_certified_mpi(g, w, o, c, world); } },
+    { "fvs trees", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_fvs_trees_certified_mpi(g, w, o, c, world); } },
+    { "fvs trees tbb", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_fvs_trees_tbb_certified_mpi(g, w, o, c, world); } },
+    { "iso trees", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_iso_trees_certified_mpi(g, w, o, c, world); } },
+    { "horton trees tbb", [](const Graph &g, const property_map<Graph, edge_weight_t>::type &w, Out o, Out c,
+            mpi::communicator &world) { return parmcb::mcb_sva_horton_trees_tbb_certified_mpi(g, w, o, c, world); } },
+};
+
 /*
  * Run all the algorithms on a graph and check the results on rank 0.
  */
@@ -133,6 +158,25 @@ void check_graph(mpi::communicator &world, Graph &g, double expected, const std:
                 sum += get(edge_weight, g, e);
         if (std::fabs(sum - w) > 1e-9 * std::max(1.0, w))
             fail(world, what + ": reported weight differs from the weight of the cycles");
+    }
+
+    // the certificates are output by rank 0 only, and prove that the basis has minimum weight
+    for (const CertifiedEntry &entry : certified_algorithms) {
+        std::vector<Cycle> cycles, certificate;
+        const double w = entry.algorithm(g, weight, std::back_inserter(cycles), std::back_inserter(certificate), world);
+        world.barrier();
+        const std::string what = description + ", certified " + entry.name + ", " + std::to_string(world.size())
+                + " processes";
+        if (world.rank() != 0) {
+            if (!certificate.empty() || !cycles.empty())
+                fail(world, what + ": output on a process which is not the root");
+            continue;
+        }
+        if (std::fabs(w - expected) > 1e-9 * std::max(1.0, expected))
+            fail(world, what + ": weight " + std::to_string(w) + " instead of " + std::to_string(expected));
+        auto result = parmcb::check_minimum_cycle_basis(g, weight, cycles, certificate);
+        if (!result.valid)
+            fail(world, what + ": certificate rejected: " + result.reason);
     }
 }
 

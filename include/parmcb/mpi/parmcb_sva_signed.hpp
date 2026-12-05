@@ -31,6 +31,7 @@
 #include <tbb/parallel_reduce.h>
 
 #include <parmcb/config.hpp>
+#include <parmcb/detail/certificate.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
 #include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
@@ -231,9 +232,12 @@ namespace parmcb {
 
     } // detail
 
-    template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_mpi(const Graph &g, const WeightMap &weight_map,
-            CycleOutputIterator out, boost::mpi::communicator &world) {
+namespace detail {
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_mpi_impl(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
 
         typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
         typedef typename boost::graph_traits<Graph>::vertex_iterator VertexIt;
@@ -332,6 +336,9 @@ namespace parmcb {
                 std::list<Edge> cyclek_edgelist;
                 std::copy(std::get<0>(best).begin(), std::get<0>(best).end(), std::back_inserter(cyclek_edgelist));
                 *out++ = cyclek_edgelist;
+                if (certificate_enabled<CertificateOutputIterator>::value) {
+                    *certificate_out++ = std::list<Edge>(signed_edges.begin(), signed_edges.end());
+                }
                 mcb_weight += std::get<1>(best);
                 PARMCB_PHASE_END(phase_output);
             }
@@ -346,6 +353,25 @@ namespace parmcb {
         }
 
         return mcb_weight;
+    }
+
+} // detail
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_mpi(const Graph &g, const WeightMap &weight_map,
+            CycleOutputIterator out, boost::mpi::communicator &world) {
+        return detail::mcb_sva_signed_tbb_mpi_impl(g, weight_map, out, detail::NoCertificate(), world);
+    }
+
+    /**
+     * Like mcb_sva_signed_tbb_mpi(), with the certificate of mcb_sva_signed_certified(). Both the cycles and the
+     * certificate are output only by the process with rank 0.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_tbb_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return detail::mcb_sva_signed_tbb_mpi_impl(g, weight_map, out, certificate_out, world);
     }
 
 } // namespace parmcb

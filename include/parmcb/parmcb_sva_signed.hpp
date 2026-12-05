@@ -17,10 +17,12 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <list>
 #include <set>
 #include <vector>
 
 #include <parmcb/config.hpp>
+#include <parmcb/detail/certificate.hpp>
 #include <parmcb/detail/signed_dijkstra.hpp>
 #include <parmcb/detail/weighted_signed_search.hpp>
 #include <parmcb/detail/support_update.hpp>
@@ -31,9 +33,15 @@
 
 namespace parmcb {
 
-    template<class Graph, class WeightMap, class CycleOutputIterator>
-    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed(const Graph &g, const WeightMap &weight_map,
-            CycleOutputIterator out) {
+namespace detail {
+
+    /*
+     * The algorithm, with an optional output of the certificate of optimality. The certificate of the cycle k is the
+     * support vector which was used for finding it, as the list of edges which have coefficient one.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_impl(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out) {
 
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
         typedef typename boost::graph_traits<Graph>::vertex_iterator VertexIt;
@@ -156,6 +164,9 @@ namespace parmcb {
             std::list<Edge> cyclek_edgelist;
             std::copy(std::get<0>(best).begin(), std::get<0>(best).end(), std::back_inserter(cyclek_edgelist));
             *out++ = cyclek_edgelist;
+            if (certificate_enabled<CertificateOutputIterator>::value) {
+                *certificate_out++ = std::list<Edge>(signed_edges.begin(), signed_edges.end());
+            }
             mcb_weight += std::get<1>(best);
             PARMCB_PHASE_END(phase_output);
             PARMCB_COUNT(COUNTER_ITERATIONS, 1);
@@ -168,6 +179,26 @@ namespace parmcb {
 #endif
 
         return mcb_weight;
+    }
+
+} // detail
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed(const Graph &g, const WeightMap &weight_map,
+            CycleOutputIterator out) {
+        return detail::mcb_sva_signed_impl(g, weight_map, out, detail::NoCertificate());
+    }
+
+    /**
+     * Like mcb_sva_signed(), and in addition it outputs a certificate that the basis has minimum weight. The
+     * certificate is, for every cycle in the order of the output, a std::list of the edges with coefficient one in
+     * the support vector which was used for finding the cycle. It is checked by check_minimum_cycle_basis() of
+     * verify_minimum.hpp, which does not use any of the code of the algorithm.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_signed_certified(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out) {
+        return detail::mcb_sva_signed_impl(g, weight_map, out, certificate_out);
     }
 
 } // parmcb

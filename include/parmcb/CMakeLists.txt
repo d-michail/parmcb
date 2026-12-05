@@ -16,6 +16,7 @@ install(FILES
         parmcb_sva_directed.hpp
         parmcb_sva_signed_unweighted.hpp
         verify.hpp
+        verify_minimum.hpp
         sptrees.hpp 
         profile.hpp
         spvecfp.hpp

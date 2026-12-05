@@ -25,6 +25,7 @@
 #include <cmath>
 
 #include <parmcb/config.hpp>
+#include <parmcb/detail/certificate.hpp>
 #include <parmcb/forestindex.hpp>
 #include <parmcb/spvecgf2.hpp>
 #include <parmcb/detail/fvs.hpp>
@@ -36,9 +37,11 @@
 
 namespace parmcb {
 
-    template<class Graph, class WeightMap, class CycleOutputIterator, class CyclesBuilder, bool ParallelUsingTBB>
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CyclesBuilder, bool ParallelUsingTBB,
+            class CertificateOutputIterator = parmcb::detail::NoCertificate>
     typename boost::property_traits<WeightMap>::value_type _mcb_sva_trees_mpi(const Graph &g, const WeightMap &weight_map,
-            CycleOutputIterator out, boost::mpi::communicator &world) {
+            CycleOutputIterator out, boost::mpi::communicator &world,
+            CertificateOutputIterator certificate_out = CertificateOutputIterator()) {
 
         typedef typename boost::graph_traits<Graph>::vertex_descriptor Vertex;
         typedef typename boost::graph_traits<Graph>::edge_descriptor Edge;
@@ -252,6 +255,9 @@ namespace parmcb {
                         forest_index);
                 mcb_weight += global_min_odd_cycle.weight;
                 *out++ = cyclek_edgelist;
+                if (parmcb::detail::certificate_enabled<CertificateOutputIterator>::value) {
+                    *certificate_out++ = std::list<Edge>(signed_edges.begin(), signed_edges.end());
+                }
                 PARMCB_PHASE_END(phase_output);
             }
             PARMCB_COUNT(COUNTER_ITERATIONS, 1);
@@ -308,6 +314,64 @@ namespace parmcb {
             const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
         return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
                 parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true>, true>(g, weight_map, out, world);
+    }
+
+    /**
+     * The versions of the algorithms with trees with the certificate of mcb_sva_signed_certified(). The cycles and
+     * the certificate are output only by the process with rank 0.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_fvs_trees_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap, false>, false, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_fvs_trees_tbb_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::FVSCyclesBuilder<Graph, WeightMap, true>, true, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_trees_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::ISOCyclesBuilder<Graph, WeightMap, false>, false, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_iso_trees_tbb_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::ISOCyclesBuilder<Graph, WeightMap, true>, true, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, false>, false, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator, class CertificateOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees_tbb_certified_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, CertificateOutputIterator certificate_out,
+            boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true>, true, CertificateOutputIterator>(g,
+                weight_map, out, world, certificate_out);
     }
 
 } // namespace mcb

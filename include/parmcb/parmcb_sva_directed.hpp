@@ -25,6 +25,7 @@
 #include <parmcb/detail/directed_index.hpp>
 #include <parmcb/detail/dir_cycles_dijkstra.hpp>
 #include <parmcb/detail/directed_level_dijkstra.hpp>
+#include <parmcb/detail/directed_search.hpp>
 #include <parmcb/spvecfp.hpp>
 
 /**
@@ -115,24 +116,35 @@ struct DirectedRun {
 /**
  * Shortest cycle with non-zero residue using Dijkstra on a graph with p levels per vertex.
  */
-struct LevelGraphKernel {
+template<bool Parallel>
+struct LevelGraphKernelT {
+    static const bool parallel = Parallel;
+
     template<class Graph, class W, class P>
     bool operator()(const DirectedIndex<Graph> &index, const std::vector<W> &weights, const std::vector<P> &x,
             const P &p, std::vector<std::pair<std::size_t, int>> &cycle, W &cycle_weight) const {
-        return shortest_nonorthogonal_cycle(index, weights, x, p, cycle, cycle_weight);
+        return shortest_nonorthogonal_cycle<Parallel>(index, weights, x, p, cycle, cycle_weight);
     }
 };
 
 /**
  * Shortest cycle with non-zero residue using first and second shortest paths.
  */
-struct PairPathsKernel {
+template<bool Parallel>
+struct PairPathsKernelT {
+    static const bool parallel = Parallel;
+
     template<class Graph, class W, class P>
     bool operator()(const DirectedIndex<Graph> &index, const std::vector<W> &weights, const std::vector<P> &x,
             const P &p, std::vector<std::pair<std::size_t, int>> &cycle, W &cycle_weight) const {
-        return shortest_nonorthogonal_cycle_pair_paths(index, weights, x, p, cycle, cycle_weight);
+        return shortest_nonorthogonal_cycle_pair_paths<Parallel>(index, weights, x, p, cycle, cycle_weight);
     }
 };
+
+typedef LevelGraphKernelT<false> LevelGraphKernel;
+typedef PairPathsKernelT<false> PairPathsKernel;
+typedef LevelGraphKernelT<true> LevelGraphKernelTbb;
+typedef PairPathsKernelT<true> PairPathsKernelTbb;
 
 template<class Graph, class WeightMap, class P, class Kernel>
 DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost::property_traits<WeightMap>::value_type> mcb_sva_directed_run(
@@ -207,13 +219,14 @@ DirectedRun<typename boost::graph_traits<Graph>::edge_descriptor, typename boost
         /*
          * Update the remaining support vectors: S_j = S_j - (<S_j,b>/<S_i,b>) S_i
          */
-        for (std::size_t j = i + 1; j < d; j++) {
+        const SpVecFP<P> &si = support[i];
+        for_each_index<Kernel::parallel>(i + 1, d, [&](std::size_t j) {
             const P c = (support[j] * b) % p;
             if (c != 0) {
                 const P factor = (p - (c * s_inv) % p) % p;
-                support[j] += support[i] * factor;
+                support[j] += si * factor;
             }
-        }
+        });
 
         std::list<std::pair<Edge, int>> out_cycle;
         for (const auto &ce : cycle) {
@@ -354,6 +367,29 @@ typename boost::property_traits<WeightMap>::value_type mcb_sva_directed(const Gr
     return detail::mcb_directed_monte_carlo<detail::LevelGraphKernel, Graph, WeightMap, CycleOutputIterator, P>(g,
             weight_map, out, error, seed);
 }
+
+#ifdef PARMCB_HAVE_TBB
+
+/**
+ * Parallel version of mcb_sva_directed_fixed_prime, using TBB. Gives exactly the same result.
+ */
+template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
+typename boost::property_traits<WeightMap>::value_type mcb_sva_directed_fixed_prime_tbb(const Graph &g,
+        const WeightMap &weight_map, CycleOutputIterator out, const P &p) {
+    return detail::mcb_directed_fixed_prime<detail::LevelGraphKernelTbb>(g, weight_map, out, p);
+}
+
+/**
+ * Parallel version of mcb_sva_directed, using TBB. Gives exactly the same result for the same seed.
+ */
+template<class Graph, class WeightMap, class CycleOutputIterator, class P = std::int64_t>
+typename boost::property_traits<WeightMap>::value_type mcb_sva_directed_tbb(const Graph &g, const WeightMap &weight_map,
+        CycleOutputIterator out, double error = 0.375, std::uint64_t seed = std::random_device { }()) {
+    return detail::mcb_directed_monte_carlo<detail::LevelGraphKernelTbb, Graph, WeightMap, CycleOutputIterator, P>(g,
+            weight_map, out, error, seed);
+}
+
+#endif
 
 } // parmcb
 

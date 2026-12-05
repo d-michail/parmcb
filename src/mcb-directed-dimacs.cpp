@@ -14,12 +14,17 @@
 #include <boost/program_options.hpp>
 #include <boost/property_map/property_map.hpp>
 #include <boost/timer/timer.hpp>
+#include <boost/thread.hpp>
 
 #include <parmcb/config.hpp>
 #include <parmcb/parmcb_dir_sva_signed.hpp>
 #include <parmcb/parmcb_sva_directed.hpp>
 #include <parmcb/util.hpp>
 #include <parmcb/verify.hpp>
+
+#ifdef PARMCB_HAVE_TBB
+#include <tbb/global_control.h>
+#endif
 
 using namespace boost;
 namespace po = boost::program_options;
@@ -37,6 +42,8 @@ int main(int argc, char *argv[]) {
                     "Use first and second shortest paths, instead of Dijkstra on a graph with p levels per vertex")
             ("error", po::value<double>()->default_value(0.375), "Acceptable error probability, in (0,1)")
             ("seed", po::value<std::uint64_t>(), "Seed of the random number generator")
+            ("parallel", po::bool_switch()->default_value(false), "Use parallel execution (TBB)")
+            ("cores", po::value<int>(), "Number of cores to use when running in parallel, 0 means all")
             ("printcycles", po::bool_switch()->default_value(false), "Print the cycles of the basis")
             ("verify", po::bool_switch()->default_value(false), "Verify that the result is a cycle basis")
             ("verbose", po::bool_switch()->default_value(false), "Print timing information");
@@ -77,6 +84,24 @@ int main(int argc, char *argv[]) {
     const double error = vm["error"].as<double>();
     const std::uint64_t seed = vm.count("seed") ? vm["seed"].as<std::uint64_t>() : std::random_device { }();
 
+    const bool parallel = vm["parallel"].as<bool>();
+#ifdef PARMCB_HAVE_TBB
+    std::size_t cores = vm.count("cores") ? static_cast<std::size_t>(vm["cores"].as<int>()) : 0;
+    if (cores == 0) {
+        cores = boost::thread::hardware_concurrency();
+    }
+    // must stay alive while the algorithm runs
+    tbb::global_control concurrency_limit(tbb::global_control::max_allowed_parallelism, cores);
+    if (parallel) {
+        std::cout << "Using cores: " << cores << std::endl;
+    }
+#else
+    if (parallel) {
+        std::cerr << "TBB not supported, bailing out." << std::endl;
+        return EXIT_FAILURE;
+    }
+#endif
+
     boost::timer::cpu_timer timer;
 
     std::list<std::list<std::pair<edge_descriptor, int>>> cycles;
@@ -84,10 +109,22 @@ int main(int argc, char *argv[]) {
     try {
         if (vm["pairs"].as<bool>()) {
             std::cout << "Using MCB_DIR_SVA_SIGNED (first and second shortest paths)" << std::endl;
+#ifdef PARMCB_HAVE_TBB
+            if (parallel) {
+                mcb_weight = parmcb::mcb_dir_sva_signed_monte_carlo_tbb(graph, get(boost::edge_weight, graph),
+                        std::back_inserter(cycles), error, seed);
+            } else
+#endif
             mcb_weight = parmcb::mcb_dir_sva_signed_monte_carlo(graph, get(boost::edge_weight, graph),
                     std::back_inserter(cycles), error, seed);
         } else {
             std::cout << "Using MCB_SVA_DIRECTED (levels graph)" << std::endl;
+#ifdef PARMCB_HAVE_TBB
+            if (parallel) {
+                mcb_weight = parmcb::mcb_sva_directed_tbb(graph, get(boost::edge_weight, graph),
+                        std::back_inserter(cycles), error, seed);
+            } else
+#endif
             mcb_weight = parmcb::mcb_sva_directed(graph, get(boost::edge_weight, graph), std::back_inserter(cycles),
                     error, seed);
         }

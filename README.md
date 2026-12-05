@@ -100,6 +100,11 @@ random prime p, and find in every iteration the shortest cycle which is not orth
   a second shortest path with a different residue modulo p. The function takes a prime provided by the caller,
   while `mcb_dir_sva_signed_monte_carlo` chooses random primes.
 
+Both are also available in parallel versions, using TBB, with the suffix `_tbb`: `mcb_sva_directed_tbb`,
+`mcb_sva_directed_fixed_prime_tbb`, `mcb_dir_sva_signed_tbb` and `mcb_dir_sva_signed_monte_carlo_tbb`. The shortest
+cycle searches from the different vertices and the updates of the support vectors are executed in parallel. A parallel
+version returns exactly the same cycles as the corresponding sequential version.
+
 The randomized versions take the acceptable error probability, the probability that the result is not a minimum
 cycle basis. If the error is not given it defaults to 3/8.
 

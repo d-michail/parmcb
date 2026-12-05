@@ -2,6 +2,8 @@ install(FILES
         approx_spanner.hpp 
         dir_cycles_dijkstra.hpp
         certificate.hpp
+        combination_tree.hpp
+        combination_tree_fp.hpp
         directed_index.hpp
         directed_level_dijkstra.hpp
         directed_approx.hpp

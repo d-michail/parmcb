@@ -7,6 +7,8 @@
 
 #include <parmcb/parmcb_sva_signed.hpp>
 #include <parmcb/parmcb_sva_trees.hpp>
+#include <parmcb/parmcb_sva_iso_bs.hpp>
+#include <parmcb/parmcb_sva_directed_iso_bs.hpp>
 #include <parmcb/parmcb_approx_sva_signed.hpp>
 #include <parmcb/parmcb_approx_sva_trees.hpp>
 

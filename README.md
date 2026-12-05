@@ -188,6 +188,40 @@ mpirun --map-by ppr:1:node:pe=8 -np 4 mcb-dimacs-mpi -I graph.gr
 
 The tests of the MPI algorithms are programs for `mpirun`, which `ctest` starts with 1, 2, 3, 4 and 7 processes.
 
+## Binary search over the isometric cycles
+
+The algorithms of this section are the randomized algorithms of Amaldi, Iuliano, Jurkiewicz, Mehlhorn and Rizzi,
+*Improved minimum cycle bases algorithms by restriction to isometric cycles* (ESA 2009 and the journal version).
+They compute the isometric cycles, sort them by weight, and put a binary tree on top of them, which keeps random
+linear combinations of the cycles below the left child of every node. The shortest cycle which is not orthogonal to
+a support vector is found by descending the tree, instead of scanning the candidate cycles or updating trees.
+
+```cpp
+// undirected graphs, over GF(2)
+double w = parmcb::mcb_sva_iso_binary_search(g, weight_map, std::back_inserter(cycles), error, seed);
+// directed graphs, modulo random primes, with loops and multiple edges allowed
+double w = parmcb::mcb_sva_directed_iso_binary_search(g, weight_map, std::back_inserter(cycles), error, seed);
+```
+
+There are also `_tbb` versions, and for undirected graphs `mcb_sva_iso_binary_search_certified`, which outputs the
+certificate of the section below. The result is always a cycle basis, and it is a minimum one with probability at
+least `1-error`; a wrong result is heavier than the minimum. Checking the certificate with
+`is_minimum_cycle_basis` turns the algorithm into one which never returns a wrong answer, as the check is
+deterministic: repeat with another seed if it rejects.
+
+* Undirected graphs need no loops and no multiple edges, as the other algorithms with trees.
+* Directed graphs: every edge which is not the lightest between its two vertices, and every loop, is replaced by a
+  path of two or three edges inside the algorithm. A run works modulo a random prime of size `O(m log n)` and fails
+  with probability at most 1/8. Every run gives a cycle basis, hence the lightest of `ceil(log(error)/log(1/8))` runs
+  is returned, instead of the majority vote of the paper. The cycle space must have fewer than about 10^7 dimensions.
+* `block_size` is the number of cycles at the bottom of the tree which are tested one by one, and `combinations`
+  the number of random combinations per node, chosen from `error` if it is zero. They only change the speed and
+  the probability of an error.
+* The phase `combinations` and the counters `bs_decisions` and `bs_fallbacks` are in the measurements. A fallback
+  is a search which went wrong and was noticed, and was repeated by a linear scan.
+* The demo `mcb-dimacs` has the option `--isobinarysearch` (with `--signed=false`), and `mcb-directed-dimacs` has
+  `--isobinarysearch`. Both have `--error`, `--seed` and `--combinations`.
+
 ## Certificates of optimality
 
 The algorithms for undirected graphs which use the support vector approach can output a certificate that the basis has

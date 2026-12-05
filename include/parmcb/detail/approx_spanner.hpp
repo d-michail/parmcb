@@ -8,6 +8,7 @@
 #include <parmcb/config.hpp>
 #include <parmcb/detail/dijkstra.hpp>
 #include <parmcb/detail/bfs.hpp>
+#include <parmcb/profile.hpp>
 
 #include <functional>
 #include <numeric>
@@ -284,17 +285,26 @@ public:
         check_edge_length_preconditions();
 #endif
 
+        PARMCB_PHASE(phase_approx_total, PHASE_APPROX_TOTAL);
+
         // compute spanner MCB with exact algorithm
         EdgeWeightMapType spanner_weight_map = get(boost::edge_weight,
                 _spanner);
-        _weight += run_exact_algorithm_on_spanner(spanner_weight_map, out);
+        {
+            PARMCB_PHASE(phase_spanner_exact, PHASE_SPANNER_EXACT);
+            _weight += run_exact_algorithm_on_spanner(spanner_weight_map, out);
+        }
 
         // compute remaining cycles
-        parmcb::detail::NonSpannerEdgesCycleBuilder<Graph, WeightMap,
-                ParallelUsingTBB> non_spanner_edges_cycle_builder(_g,
-                _weight_map, _spanner, _spanner_index_map, _edge_spanner_to_g,
-                spanner_weight_map, _non_spanner_edges, _vertex_g_to_spanner);
-        _weight += non_spanner_edges_cycle_builder(out);
+        {
+            PARMCB_PHASE(phase_spanner_extend, PHASE_SPANNER_EXTEND);
+            PARMCB_COUNT(COUNTER_EXTEND_SEARCHES, _non_spanner_edges.size());
+            parmcb::detail::NonSpannerEdgesCycleBuilder<Graph, WeightMap,
+                    ParallelUsingTBB> non_spanner_edges_cycle_builder(_g,
+                    _weight_map, _spanner, _spanner_index_map, _edge_spanner_to_g,
+                    spanner_weight_map, _non_spanner_edges, _vertex_g_to_spanner);
+            _weight += non_spanner_edges_cycle_builder(out);
+        }
 
         return _weight;
     }
@@ -345,6 +355,8 @@ private:
             throw std::runtime_error("Target graph is not empty");
         }
 
+        PARMCB_PHASE(phase_spanner_build, PHASE_SPANNER_BUILD);
+
         // sort graph edges
         std::vector<Edge> sorted_edges;
         auto eItPair = boost::edges(_g);
@@ -373,7 +385,11 @@ private:
             Vertex spanner_v = _vertex_g_to_spanner[v];
             Vertex spanner_u = _vertex_g_to_spanner[u];
 
-            if (spanner_v != spanner_u && !parmcb::is_bfs_reachable(_spanner, spanner_v, spanner_u,
+            const bool different = spanner_v != spanner_u;
+            if (different) {
+                PARMCB_COUNT(COUNTER_HOP_CHECKS, 1);
+            }
+            if (different && !parmcb::is_bfs_reachable(_spanner, spanner_v, spanner_u,
                     2 * _k - 1)) {
                 // add edge to spanner
                 Edge spanner_e = std::get<0>(
@@ -386,6 +402,9 @@ private:
                 _non_spanner_edges.push_back(e);
             }
         }
+
+        PARMCB_COUNT(COUNTER_SPANNER_EDGES, boost::num_edges(_spanner));
+        PARMCB_COUNT(COUNTER_NON_SPANNER_EDGES, _non_spanner_edges.size());
 
 #ifdef PARMCB_LOGGING
         std::cout << "Graph has " << boost::num_edges(_g) << " edges"

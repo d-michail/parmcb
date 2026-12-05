@@ -85,7 +85,10 @@ TEST_CASE("sequential sva signed with multiple edges"){
     }
 
     CHECK(cycles.size() == 10);
-    CHECK(mcb_weight == 75.0);
+    // The weight of the five cycles of the parallel edges is 6+11+26+6+26 = 75, and the cycles of the other
+    // five independent cycles of the graph without them have weight 21. The weight of the whole basis is the sum, as
+    // it is verified by a brute force enumeration of all the cycles of the graph (see test_approx_weighted).
+    CHECK(mcb_weight == 96.0);
 }
 
 #ifdef PARMCB_HAVE_TBB
@@ -108,7 +111,10 @@ TEST_CASE("parallel sva signed with multiple edges"){
     }
 
     CHECK(cycles.size() == 10);
-    CHECK(mcb_weight == 75.0);
+    // The weight of the five cycles of the parallel edges is 6+11+26+6+26 = 75, and the cycles of the other
+    // five independent cycles of the graph without them have weight 21. The weight of the whole basis is the sum, as
+    // it is verified by a brute force enumeration of all the cycles of the graph (see test_approx_weighted).
+    CHECK(mcb_weight == 96.0);
 }
 #endif
 

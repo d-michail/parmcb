@@ -18,13 +18,14 @@
 
 #include <parmcb/config.hpp>
 #include <parmcb/parmcb.hpp>
+#include <parmcb/parmcb_sva_signed_unweighted.hpp>
 #include <parmcb/wrappers.hpp>
 #include <parmcb/util.hpp>
 
 using namespace boost;
 namespace po = boost::program_options;
 
-#define USAGE "Computes the minimum cycle basis of a weighted undirected graph given in DIMACS format."
+#define USAGE "Computes the minimum cycle basis of a weighted undirected graph given in DIMACS format. Use --unweighted for graphs where all edges have the same length."
 
 
 template<typename Graph, typename WeightMap, typename CycleOutputIterator>
@@ -87,6 +88,7 @@ int main(int argc, char *argv[]) {
         desc.add_options()
                 ("help,h", "Help")
                 ("verbose,v", po::value<bool>()->default_value(false)->implicit_value(true), "Verbose")
+                ("unweighted", po::value<bool>()->default_value(false)->implicit_value(true), "Ignore the weights of the file and use length one for every edge, with an algorithm which is much faster for unweighted graphs. Supports multiple edges and self-loops. The other algorithm options are ignored")
                 ("signed", po::value<bool>()->default_value(true), "Use the signed graph algorithm")
                 ("fvstrees", po::value<bool>()->default_value(false), "Use cycles collection from feedback vertex set trees")
                 ("isotrees", po::value<bool>()->default_value(false), "Use isometric cycles collection")
@@ -131,7 +133,8 @@ int main(int argc, char *argv[]) {
     parmcb::read_dimacs_from_file(fp, graph);
     fclose(fp);
 
-    if (parmcb::has_non_positive_weights(graph, get(boost::edge_weight, graph))) {
+    const bool unweighted = vm["unweighted"].as<bool>();
+    if (!unweighted && parmcb::has_non_positive_weights(graph, get(boost::edge_weight, graph))) {
         std::cerr << "Graph has negative or zero weight edges, aborting.." << std::endl;
         return EXIT_FAILURE;
     }
@@ -159,35 +162,51 @@ int main(int argc, char *argv[]) {
 
     std::list<std::list<edge_descriptor>> cycles;
 
-    typedef typename boost::property_traits<decltype(get(edge_weight, graph))>::value_type weight_type;
-    typedef std::function<weight_type(const graph_t&, const decltype(get(edge_weight, graph))&, std::back_insert_iterator<std::list<std::list<edge_descriptor>>>)> algo_type;
-    algo_type algo;
-    algo = create_algo<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(vm);
-
-    bool enable_wrapper = false;
-    if (parmcb::has_multiple_edges(graph)) {
-        std::cout << "Graph has multiple edges, enabling support.." << std::endl;
-        enable_wrapper = true;
-    }
-    if (parmcb::has_loops(graph)) {
-        std::cout << "Graph has self loops, enabling support.." << std::endl;
-        enable_wrapper = true;
-    }    
-
-    if (enable_wrapper) { 
+    double mcb_weight;
+    if (unweighted) {
         if (vm["parallel"].as<bool>()) {
-            #ifdef PARMCB_HAVE_TBB
-                algo = parmcb::add_multiple_edges_and_self_loops_support<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(algo);
-            #else
-                std::cerr << "TBB not supported, bailing out." << std::endl;
-                exit(1);
-            #endif
+#ifdef PARMCB_HAVE_TBB
+            std::cout << "Using MCB_SVA_SIGNED_UNWEIGHTED_TBB" << std::endl;
+            mcb_weight = parmcb::mcb_sva_signed_unweighted_tbb(graph, std::back_inserter(cycles));
+#else
+            std::cerr << "TBB not supported, bailing out." << std::endl;
+            return EXIT_FAILURE;
+#endif
         } else {
-            algo = parmcb::add_multiple_edges_and_self_loops_support<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(algo);
-        }        
-    }
+            std::cout << "Using MCB_SVA_SIGNED_UNWEIGHTED" << std::endl;
+            mcb_weight = parmcb::mcb_sva_signed_unweighted(graph, std::back_inserter(cycles));
+        }
+    } else {
+        typedef typename boost::property_traits<decltype(get(edge_weight, graph))>::value_type weight_type;
+        typedef std::function<weight_type(const graph_t&, const decltype(get(edge_weight, graph))&, std::back_insert_iterator<std::list<std::list<edge_descriptor>>>)> algo_type;
+        algo_type algo;
+        algo = create_algo<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(vm);
 
-    double mcb_weight = algo(graph, get(boost::edge_weight, graph), std::back_inserter(cycles));
+        bool enable_wrapper = false;
+        if (parmcb::has_multiple_edges(graph)) {
+            std::cout << "Graph has multiple edges, enabling support.." << std::endl;
+            enable_wrapper = true;
+        }
+        if (parmcb::has_loops(graph)) {
+            std::cout << "Graph has self loops, enabling support.." << std::endl;
+            enable_wrapper = true;
+        }    
+
+        if (enable_wrapper) { 
+            if (vm["parallel"].as<bool>()) {
+                #ifdef PARMCB_HAVE_TBB
+                    algo = parmcb::add_multiple_edges_and_self_loops_support<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(algo);
+                #else
+                    std::cerr << "TBB not supported, bailing out." << std::endl;
+                    exit(1);
+                #endif
+            } else {
+                algo = parmcb::add_multiple_edges_and_self_loops_support<graph_t, decltype(get(edge_weight, graph)), std::back_insert_iterator<std::list<std::list<edge_descriptor>>>>(algo);
+            }        
+        }
+
+        mcb_weight = algo(graph, get(boost::edge_weight, graph), std::back_inserter(cycles));
+    }
 
     timer.stop();
 

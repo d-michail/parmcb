@@ -128,6 +128,7 @@ set(
     "test_mcb1.cpp"
     "test_approx_mcb.cpp"
     "test_dir_mcb.cpp"
+    "test_mcb_directed.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})

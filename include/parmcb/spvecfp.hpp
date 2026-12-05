@@ -204,6 +204,18 @@ public:
 		return *this;
 	}
 
+	/**
+	 * Append an entry. Indices must be appended in strictly increasing order and the value
+	 * must be in [0,p).
+	 */
+	void append(const std::size_t &index, const P &value) {
+#ifdef PARMCB_INVARIANTS_CHECK
+		assert(entries.empty() || boost::get<0>(entries.back()) < index);
+		assert(value >= 0 && value < p);
+#endif
+		entries.push_back(boost::make_tuple(index, value));
+	}
+
 	size_type size() const {
 		return entries.size();
 	}

@@ -74,19 +74,27 @@ TEST_CASE("sequential dir sva signed"){
     //   |
     //   6
     //
+    // Cycle space dimension 2. Cycles 0-1-2-3-4-5 (weight 105) and 2-7-9-10-8-3 (weight 110) share the
+    // heavy edge 2-3, and the cheapest basis is the outer cycle (weight 15) plus the one of weight 105.
 
-    std::list<std::list<Edge>> cycles;
+    std::list<std::list<std::pair<Edge, int>>> cycles;
     boost::multiprecision::cpp_int p = 41;
     double mcb_weight = parmcb::mcb_dir_sva_signed(graph, weight, p, std::back_inserter(cycles));
 
-//
-//    for (auto it = cycles.begin(); it != cycles.end(); it++) {
-//        auto cycle = *it;
-//        CHECK(parmcb::is_cycle(graph, cycle));
-//    }
-//
-//    CHECK(cycles.size() == 3);
-//    CHECK(mcb_weight == 124.0);
-
+    CHECK(cycles.size() == 2);
+    CHECK(mcb_weight == 120.0);
+    CHECK(parmcb::is_directed_cycle_basis(graph, cycles));
 }
 
+TEST_CASE("sequential dir sva signed, monte carlo") {
+    Graph graph;
+    create_graph(graph);
+    property_map<Graph, edge_weight_t>::type weight = get(edge_weight, graph);
+
+    std::list<std::list<std::pair<Edge, int>>> cycles;
+    double mcb_weight = parmcb::mcb_dir_sva_signed_monte_carlo(graph, weight, std::back_inserter(cycles), 0.01, 1);
+
+    CHECK(cycles.size() == 2);
+    CHECK(mcb_weight == 120.0);
+    CHECK(parmcb::is_directed_cycle_basis(graph, cycles));
+}

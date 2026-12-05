@@ -132,12 +132,35 @@ namespace parmcb {
          */
         std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> trees;
         std::vector<parmcb::CandidateCycle<Graph, WeightMap>> cycles;
-        for (auto const &p : perVertexCandidates) {
-            auto tree = std::make_shared<SPTree<Graph, WeightMap>>(trees.size(), g, boost::get(boost::vertex_index, g), weight_map, p.first);
-            trees.push_back(tree);
-            std::vector<CandidateCycle<Graph, WeightMap>> tree_cycles = (*tree).create_candidate_cycles(p.second.begin(),
-                    p.second.end());
-            cycles.insert(cycles.end(), tree_cycles.begin(), tree_cycles.end());
+        {
+            // The trees are independent, and building them takes most of the time of this phase. They are built in
+            // parallel when threads are used, and collected in the order of the vertices, so that the identifiers of
+            // the trees and the order of the candidate cycles are the same as with a sequential loop.
+            std::vector<std::pair<Vertex, const std::vector<Edge>*>> items;
+            for (auto const &p : perVertexCandidates) {
+                items.emplace_back(p.first, &p.second);
+            }
+            trees.resize(items.size());
+            std::vector<std::vector<CandidateCycle<Graph, WeightMap>>> cycles_per_tree(items.size());
+            auto build_tree = [&](std::size_t i) {
+                auto tree = std::make_shared<SPTree<Graph, WeightMap>>(i, g, boost::get(boost::vertex_index, g),
+                        weight_map, items[i].first);
+                cycles_per_tree[i] = (*tree).create_candidate_cycles(items[i].second->begin(), items[i].second->end());
+                trees[i] = tree;
+            };
+            if (ParallelUsingTBB) {
+                tbb::parallel_for(tbb::blocked_range<std::size_t>(0, items.size()),
+                        [&](const tbb::blocked_range<std::size_t> &r) {
+                            for (std::size_t i = r.begin(); i != r.end(); ++i)
+                                build_tree(i);
+                        });
+            } else {
+                for (std::size_t i = 0; i < items.size(); i++)
+                    build_tree(i);
+            }
+            for (const auto &tree_cycles : cycles_per_tree) {
+                cycles.insert(cycles.end(), tree_cycles.begin(), tree_cycles.end());
+            }
         }
 #ifdef PARMCB_LOGGING
         std::cout << "Total candidate cycles: " << cycles.size() << std::endl;

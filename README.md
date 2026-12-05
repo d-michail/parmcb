@@ -168,6 +168,20 @@ Demo programs are included which read a graph in DIMACS format and compute a min
 `mcb-directed-dimacs` handles directed graphs, try `mcb-directed-dimacs --help`.
 
 
+### Running the MPI algorithms
+
+The MPI algorithms use TBB threads inside every process. Open MPI can bind every process to a single core by default,
+which leaves all the threads of a process on that core. With the version tested this happened with up to four
+processes, and with one process it made the algorithms about four times slower. Check with `--report-bindings`. Start
+the processes without binding, or with as many cores per process as you want threads, for example
+
+```
+mpirun --bind-to none -np 4 mcb-dimacs-mpi -I graph.gr
+mpirun --map-by ppr:1:node:pe=8 -np 4 mcb-dimacs-mpi -I graph.gr
+```
+
+The tests of the MPI algorithms are programs for `mpirun`, which `ctest` starts with 1, 2, 3, 4 and 7 processes.
+
 ## Examples
 
 See [examples/README](examples/README.md) for a few basic examples to get you started.

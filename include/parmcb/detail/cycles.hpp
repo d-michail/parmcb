@@ -39,17 +39,38 @@ namespace parmcb {
 
     namespace detail {
 
-        template<class Graph, class WeightMap>
+        /*
+         * The candidate cycles of Horton: a shortest path tree at every vertex, and all the cycles which are made by
+         * an edge outside the tree and the two paths to the root. The collection is the largest one, and it contains
+         * the ones of the feedback vertex set and of the isometric cycles. The trees have the numbers of the
+         * vertices, and the cycles are in the order of the trees, also when the trees are built in parallel.
+         */
+        template<class Graph, class WeightMap, bool ParallelUsingTBB = false>
         struct HortonCyclesBuilder {
 
             void operator()(const Graph &g, const WeightMap &weight_map,
                     std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
                     std::vector<CandidateCycle<Graph, WeightMap>> &cycles) {
                 typedef typename boost::graph_traits<Graph>::vertex_iterator VertexIt;
+                std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> vertices;
                 VertexIt vi, viend;
                 for (boost::tie(vi, viend) = boost::vertices(g); vi != viend; ++vi) {
-                    auto v = *vi;
-                    trees.push_back(std::make_shared<parmcb::SPTree<Graph, WeightMap>>(trees.size(), g, boost::get(boost::vertex_index, g), weight_map, v));
+                    vertices.push_back(*vi);
+                }
+                compute(g, weight_map, vertices, trees, cycles);
+            }
+
+            private:
+
+            template<bool is_tbb_enabled = ParallelUsingTBB>
+            static void compute(const Graph &g, const WeightMap &weight_map,
+                    const std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> &vertices,
+                    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                    std::vector<CandidateCycle<Graph, WeightMap>> &cycles,
+                    typename std::enable_if<!is_tbb_enabled>::type* = 0) {
+                for (std::size_t i = 0; i < vertices.size(); i++) {
+                    trees.push_back(std::make_shared<parmcb::SPTree<Graph, WeightMap>>(trees.size(), g,
+                            boost::get(boost::vertex_index, g), weight_map, vertices[i]));
                 }
                 for (auto &tree : trees) {
                     std::vector<CandidateCycle<Graph, WeightMap>> tree_cycles = (*tree).create_candidate_cycles();
@@ -57,6 +78,27 @@ namespace parmcb {
                 }
             }
 
+            template<bool is_tbb_enabled = ParallelUsingTBB>
+            static void compute(const Graph &g, const WeightMap &weight_map,
+                    const std::vector<typename boost::graph_traits<Graph>::vertex_descriptor> &vertices,
+                    std::vector<std::shared_ptr<parmcb::SPTree<Graph, WeightMap>>> &trees,
+                    std::vector<CandidateCycle<Graph, WeightMap>> &cycles,
+                    typename std::enable_if<is_tbb_enabled>::type* = 0) {
+                const std::size_t first = trees.size();
+                trees.resize(first + vertices.size());
+                std::vector<std::vector<CandidateCycle<Graph, WeightMap>>> trees_cycles(vertices.size());
+                tbb::parallel_for(tbb::blocked_range<std::size_t>(0, vertices.size()),
+                        [&](const tbb::blocked_range<std::size_t> &r) {
+                            for (std::size_t i = r.begin(); i != r.end(); ++i) {
+                                trees[first + i] = std::make_shared<parmcb::SPTree<Graph, WeightMap>>(first + i, g,
+                                        boost::get(boost::vertex_index, g), weight_map, vertices[i]);
+                                trees_cycles[i] = (*trees[first + i]).create_candidate_cycles();
+                            }
+                        });
+                for (const auto &tc : trees_cycles) {
+                    cycles.insert(cycles.end(), tc.begin(), tc.end());
+                }
+            }
         };
 
         template<class Graph, class WeightMap, bool ParallelUsingTBB>

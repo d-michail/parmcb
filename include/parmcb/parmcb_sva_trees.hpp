@@ -178,6 +178,25 @@ namespace parmcb {
                 true>(g, weight_map, out);
     }
 
+    /**
+     * Compute a minimum cycle basis using the trees of all the vertices, which is the collection of Horton. It is the
+     * largest collection, with O(mn) candidate cycles, and it is mainly useful as a baseline for the smaller ones of
+     * mcb_sva_fvs_trees() and mcb_sva_iso_trees(), which give the same weight.
+     */
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees(const Graph &g, const WeightMap &weight_map,
+            CycleOutputIterator out) {
+        return _mcb_sva_trees<Graph, WeightMap, CycleOutputIterator, parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, false>,
+                false>(g, weight_map, out);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees_tbb(const Graph &g, const WeightMap &weight_map,
+            CycleOutputIterator out) {
+        return _mcb_sva_trees<Graph, WeightMap, CycleOutputIterator, parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true>,
+                true>(g, weight_map, out);
+    }
+
 } // namespace parmcb
 
 #endif

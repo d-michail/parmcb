@@ -61,6 +61,12 @@ compute the actual cycles.
    * `mcb_sva_iso_trees_tbb`
    * `mcb_sva_iso_trees_mpi`
    * `mcb_sva_iso_trees_tbb_mpi`
+- Horton's cycles collection, with the shortest path trees of all the vertices. It is the largest collection, and it is
+  there as a baseline for the other two, which give the same weight with fewer candidate cycles
+   * `mcb_sva_horton_trees`
+   * `mcb_sva_horton_trees_tbb`
+   * `mcb_sva_horton_trees_mpi`
+   * `mcb_sva_horton_trees_tbb_mpi`
 
 All these different implementations support weighted undirected graphs which (a) do not contain self-loops, 
 (b) do not contain multiple edges, and (c) all edge weights are positive. If your graph has self-loops, 

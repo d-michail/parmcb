@@ -89,8 +89,18 @@ double run_iso_tbb(const Graph &g, const property_map<Graph, edge_weight_t>::typ
     return parmcb::mcb_sva_iso_trees_tbb_mpi(g, w, out, world);
 }
 
+double run_horton(const Graph &g, const property_map<Graph, edge_weight_t>::type &w,
+        std::back_insert_iterator<std::vector<Cycle>> out, mpi::communicator &world) {
+    return parmcb::mcb_sva_horton_trees_mpi(g, w, out, world);
+}
+double run_horton_tbb(const Graph &g, const property_map<Graph, edge_weight_t>::type &w,
+        std::back_insert_iterator<std::vector<Cycle>> out, mpi::communicator &world) {
+    return parmcb::mcb_sva_horton_trees_tbb_mpi(g, w, out, world);
+}
+
 const Entry algorithms[] = { { "signed graph", run_signed }, { "fvs trees", run_fvs }, { "fvs trees tbb", run_fvs_tbb }, {
-        "iso trees", run_iso }, { "iso trees tbb", run_iso_tbb } };
+        "iso trees", run_iso }, { "iso trees tbb", run_iso_tbb }, { "horton trees", run_horton }, {
+        "horton trees tbb", run_horton_tbb } };
 
 std::size_t dimension_of(const Graph &g) {
     std::vector<std::size_t> component(num_vertices(g));

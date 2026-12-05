@@ -296,6 +296,20 @@ namespace parmcb {
                 parmcb::detail::ISOCyclesBuilder<Graph, WeightMap, true>, true>(g, weight_map, out, world);
     }
 
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, false>, false>(g, weight_map, out, world);
+    }
+
+    template<class Graph, class WeightMap, class CycleOutputIterator>
+    typename boost::property_traits<WeightMap>::value_type mcb_sva_horton_trees_tbb_mpi(const Graph &g,
+            const WeightMap &weight_map, CycleOutputIterator out, boost::mpi::communicator &world) {
+        return _mcb_sva_trees_mpi<Graph, WeightMap, CycleOutputIterator,
+                parmcb::detail::HortonCyclesBuilder<Graph, WeightMap, true>, true>(g, weight_map, out, world);
+    }
+
 } // namespace mcb
 
 #endif

@@ -74,7 +74,7 @@ multiple edges or zero weight edges, you need to handle those in a preprocessing
 
 ### Undirected Graphs (approximation algorithms)
 
-A (2k-1)-approximate algorithm for any integer k >= 1. 
+A $(2k-1)$-approximate algorithm for any integer $k \ge 1$. 
 
 - signed graph
   * `approx_mcb_sva_signed`
@@ -83,8 +83,8 @@ A (2k-1)-approximate algorithm for any integer k >= 1.
 - isometric cycles collection
   * `approx_mcb_sva_iso_trees`
 
-The signed graph variation `approx_mcb_sva_signed`  has time complexity equal to  
-O( m n^{1+1/k} + min(m^3 + m n^2 \log n, n^{3+3/k}) ). The approximation algorithms support weighted 
+The signed graph variation `approx_mcb_sva_signed`  has time complexity equal to
+$O\left(m n^{1+1/k} + \min\left(m^3 + m n^2 \log n,\, n^{3+3/k}\right)\right)$. The approximation algorithms support weighted 
 undirected graphs with positive edge weights. Multiple edges and self-loops are handled correctly by the 
 algorithm. If you have zero length edges you need to handle them in a preprocessing step.
 
@@ -93,16 +93,14 @@ algorithm. If you have zero length edges you need to handle them in a preprocess
 ### Unweighted Undirected Graphs
 
 If all edges have the same length, use the functions which do not take a weight map. They find the shortest cycles with
-a breadth first search instead of Dijkstra, and with buffers which are allocated once, which is much faster.
+a breadth first search instead of Dijkstra, and with buffers which are allocated once.
 
 - `mcb_sva_signed_unweighted` and `mcb_sva_signed_unweighted_tbb`: an exact minimum cycle basis. The result is
   the sum of the lengths of the cycles, that is the number of edges of the cycles. 
-- `approx_mcb_sva_signed_unweighted` and `approx_mcb_sva_signed_unweighted_tbb`: a (2k-1)-approximate basis for any
-  integer k >= 1, with the spanner algorithm of the paper, as for directed graphs below. For k = 1 it is exact.
+- `approx_mcb_sva_signed_unweighted` and `approx_mcb_sva_signed_unweighted_tbb`: a $(2k-1)$-approximate basis for any
+  integer $k \ge 1$, with the spanner algorithm of the paper, as for directed graphs below. For $k = 1$ it is exact.
 
-For a random graph with 3000 vertices and 9000 edges, the exact basis of weight 36762 takes 3.0 seconds instead of
-132 seconds with `mcb_sva_signed` and all weights equal to one, and 0.7 seconds with the parallel version. Both give the
-same weight. The cycles are output as a `std::list<Edge>` each.
+The cycles are output as a `std::list<Edge>` each.
 Unlike the weighted algorithms, these support multiple edges and self-loops directly. The graph can be of any Boost
 graph type with a vertex index, the direction of the edges is ignored.
 The demo `mcb-unweighted-dimacs` reads a graph in DIMACS format, ignoring the weights.
@@ -110,12 +108,12 @@ The demo `mcb-unweighted-dimacs` reads a graph in DIMACS format, ignoring the we
 ### Directed Graphs
 
 A cycle of a directed graph is a cycle of the underlying undirected graph where every edge is traversed
-either along or against its direction. It is a vector in Q^m with coefficient +1 for edges traversed along
-their direction and -1 for edges traversed against it. A minimum cycle basis is a basis of the cycle space over Q
+either along or against its direction. It is a vector in $\mathbb{Q}^m$ with coefficient $+1$ for edges traversed along
+their direction and $-1$ for edges traversed against it. A minimum cycle basis is a basis of the cycle space over $\mathbb{Q}$
 of minimum total weight.
 
-Two variations of a randomized (Monte-Carlo) algorithm are available. Both compute the cycle space over Z_p for a
-random prime p, and find in every iteration the shortest cycle which is not orthogonal to a support vector.
+Two variations of a randomized (Monte-Carlo) algorithm are available. Both compute the cycle space over $\mathbb{Z}_p$ for a
+random prime $p$, and find in every iteration the shortest cycle which is not orthogonal to a support vector.
 
 - `mcb_sva_directed`: finds the shortest cycle by running Dijkstra on a graph with p levels per vertex. 
   The function `mcb_sva_directed_fixed_prime` uses a prime provided by the caller.
@@ -129,43 +127,42 @@ cycle searches from the different vertices and the updates of the support vector
 version returns exactly the same cycles as the corresponding sequential version.
 
 The randomized versions take the acceptable error probability, the probability that the result is not a minimum
-cycle basis. If the error is not given it defaults to 3/8.
+cycle basis. If the error is not given it defaults to $3/8$.
 
 The output is a sequence of cycles, each one a `std::list<std::pair<Edge, int>>` where the integer is the coefficient 
 of the edge, `+1` or `-1`. Both versions support multiple edges, anti-parallel edges and self-loops, and work on any
 Boost graph with a vertex index, for example `adjacency_list<vecS, vecS, directedS>`. All edge weights must be positive.
-The arithmetic is modulo a prime p, which is chosen at random from a range of size about 128 d^2 log d, where d is the
-dimension of the cycle space. This is what the bound on the error probability needs, and p^2 must fit in the integer
-type used. The default 64-bit type is enough for d up to 2046. For larger cycle spaces the algorithms with a random
+The arithmetic is modulo a prime $p$, which is chosen at random from a range of size about $128 d^2 \log d$, where $d$ is the
+dimension of the cycle space, and $p^2$ must fit in the integer
+type used. The default 64-bit type is enough for $d$ up to 2046. For larger cycle spaces the algorithms with a random
 prime (`mcb_sva_directed` and `mcb_dir_sva_signed_monte_carlo`, with their `_tbb` variants) switch to 128-bit integers
-on their own, which keeps the error probability, up to d around 67 million. The result does not depend on the integer
-type, and the 128-bit type costs less than about 10% in time. It is a native type on GCC and Clang, and a type of
-Boost.Multiprecision otherwise, e.g. on MSVC, which is slower. Define `PARMCB_NO_NATIVE_INT128` to select the latter
+on their own, up to $d$ around 67 million. The result does not depend on the integer
+type. The 128-bit type is native on GCC and Clang, and a type of
+Boost.Multiprecision otherwise, e.g. on MSVC. Define `PARMCB_NO_NATIVE_INT128` to select the latter
 on any compiler.
 
 A prime provided by the caller is checked: it must be prime, and its square must fit in the integer type used, with
-at most 2^62 for the level graph algorithm. Otherwise `std::invalid_argument` is thrown. Previously a number which was
-not prime silently gave wrong results. Functions which take a prime and an integer type can use any built-in integer
+at most $2^{62}$ for the level graph algorithm. Otherwise `std::invalid_argument` is thrown. Functions which take a prime and an integer type can use any built-in integer
 type, the 128-bit types, or `boost::multiprecision::cpp_int` for the first and second paths algorithm.
 
 #### Approximate minimum cycle basis of directed graphs
 
 For large graphs the exact algorithms are expensive. The functions `approx_mcb_sva_directed` and
 `approx_mcb_dir_sva_signed_monte_carlo`, with the fixed prime versions `approx_mcb_sva_directed_fixed_prime` and
-`approx_mcb_dir_sva_signed`, and the parallel versions with the suffix `_tbb`, compute for any integer k >= 1 a cycle
-basis with weight at most 2k-1 times the minimum, by running the exact algorithm on a much smaller graph, a
-(2k-1)-spanner of the underlying undirected graph. For every edge outside the spanner, the cycle made by the edge
-and a shortest path in the spanner is added. For k = 1 the result is an exact minimum cycle basis. The algorithm
+`approx_mcb_dir_sva_signed`, and the parallel versions with the suffix `_tbb`, compute for any integer $k \ge 1$ a cycle
+basis with weight at most $2k-1$ times the minimum, by running the exact algorithm on a much smaller graph, a
+$(2k-1)$-spanner of the underlying undirected graph. For every edge outside the spanner, the cycle made by the edge
+and a shortest path in the spanner is added. For $k = 1$ the result is an exact minimum cycle basis. The algorithm
 is described in the paper
 
 > T. Kavitha, K. Mehlhorn, D. Michail. New approximation algorithms for minimum cycle bases of graphs.
 > Algorithmica 59(4):471-488, 2011. (Preliminary version in STACS 2007.)
 
-in the extension to directed graphs of the paper (Theorem 3 there). The spanner has O(n^(1+1/k)) edges. The
-function takes the parameter k after the weight map. The result is always a cycle basis. The bound on its weight holds
-with probability at least 1 - error, as the exact algorithm on the spanner is randomized. The edge weights must be
+in the extension to directed graphs of the paper (Theorem 3 there). The spanner has $O(n^{1+1/k})$ edges. The
+function takes the parameter $k$ after the weight map. The result is always a cycle basis. The bound on its weight holds
+with probability at least $1 - \mathit{error}$, as the exact algorithm on the spanner is randomized. The edge weights must be
 positive, and multiple edges, anti-parallel edges and loops are supported. For example
-`mcb-directed-dimacs --k 2 graph.gr` computes a 3-approximation.
+`mcb-directed-dimacs --k 2 graph.gr` computes a $3$-approximation.
 
 The function `is_directed_cycle_basis` (and `is_undirected_cycle_basis` for undirected graphs) from `verify.hpp`
 checks that a result is a cycle basis. It cannot check that it has minimum weight.
@@ -177,8 +174,7 @@ Demo programs are included which read a graph in DIMACS format and compute a min
 ### Running the MPI algorithms
 
 The MPI algorithms use TBB threads inside every process. Open MPI can bind every process to a single core by default,
-which leaves all the threads of a process on that core. With the version tested this happened with up to four
-processes, and with one process it made the algorithms about four times slower. Check with `--report-bindings`. Start
+which leaves all the threads of a process on that core. Check with `--report-bindings`. Start
 the processes without binding, or with as many cores per process as you want threads, for example
 
 ```
@@ -205,15 +201,15 @@ double w = parmcb::mcb_sva_directed_iso_binary_search(g, weight_map, std::back_i
 
 There are also `_tbb` versions, and for undirected graphs `mcb_sva_iso_binary_search_certified`, which outputs the
 certificate of the section below. The result is always a cycle basis, and it is a minimum one with probability at
-least `1-error`; a wrong result is heavier than the minimum. Checking the certificate with
+least $1-\mathit{error}$; a wrong result is heavier than the minimum. Checking the certificate with
 `is_minimum_cycle_basis` turns the algorithm into one which never returns a wrong answer, as the check is
 deterministic: repeat with another seed if it rejects.
 
 * Undirected graphs need no loops and no multiple edges, as the other algorithms with trees.
 * Directed graphs: every edge which is not the lightest between its two vertices, and every loop, is replaced by a
-  path of two or three edges inside the algorithm. A run works modulo a random prime of size `O(m log n)` and fails
-  with probability at most 1/8. Every run gives a cycle basis, hence the lightest of `ceil(log(error)/log(1/8))` runs
-  is returned, instead of the majority vote of the paper. The cycle space must have fewer than about 10^7 dimensions.
+  path of two or three edges inside the algorithm. A run works modulo a random prime of size $O(m \log n)$ and fails
+  with probability at most $1/8$. Every run gives a cycle basis, hence the lightest of $\lceil \log(\mathit{error}) / \log(1/8) \rceil$ runs
+  is returned, instead of the majority vote of the paper. The cycle space must have fewer than about $10^7$ dimensions.
 * `block_size` is the number of cycles at the bottom of the tree which are tested one by one, and `combinations`
   the number of random combinations per node, chosen from `error` if it is zero. They only change the speed and
   the probability of an error.
@@ -226,9 +222,8 @@ deterministic: repeat with another seed if it rejects.
   `mcb_sva_directed_iso_binary_search_mpi`, with `_tbb_` versions which also use the threads of every process. The
   cycles (and the certificate) are output at the process of rank 0, and all the processes return the weight. The
   shortest path trees are divided among the processes in blocks of consecutive vertices, and the processes share the
-  table of the first vertex of all the shortest paths, which is `n^2` numbers per process. The graph must be small
-  enough for this. The process of rank 0 does the rest of the undirected algorithm, as the search itself takes
-  milliseconds. The directed runs, which are independent, are divided among all the processes. With the same seed the
+  table of the first vertex of all the shortest paths, which is $n^2$ numbers per process. The graph must be small
+  enough for this. The process of rank 0 does the rest of the undirected algorithm. The directed runs, which are independent, are divided among all the processes. With the same seed the
   result is exactly the one of the sequential algorithm, whatever the number of processes, and the seed of the
   process of rank 0 is the one which is used. The demos are `mcb-dimacs-mpi` with the same options and
   `mcb-directed-dimacs-mpi`.
@@ -273,9 +268,6 @@ among them with the support vector algorithm, as for the other tree algorithms.
   of closed walks through the last vertex which the paths share. They are needed for the collection to contain a
   basis, and they are the only candidates which are not simple cycles of the tree.
 * The graph must have no loops and no multiple edges, as the other algorithms with trees.
-* In practice the weight is very close to the minimum. The speed relative to the other algorithms depends on the graph,
-  and the algorithms which are exact and use the binary search over the isometric cycles are usually as fast or faster.
-  The advantage of this one is the deterministic guarantee, without a probability of error.
 * The demo `mcb-dimacs` has the options `--landmarktrees`, `--landmarks` and `--seed`.
 * MPI versions `approx2_mcb_sva_landmark_trees_mpi` and `approx2_mcb_sva_landmark_trees_tbb_mpi` are in
   `<parmcb/mpi/parmcb.hpp>`, and are called by all the processes with the same graph. The process of rank 0 chooses the
@@ -302,7 +294,7 @@ if (!result.valid) std::cerr << result.reason << std::endl;
 The functions are `mcb_sva_signed_certified`, `mcb_sva_signed_tbb_certified`, `mcb_sva_fvs_trees_certified`,
 `mcb_sva_iso_trees_certified`, `mcb_sva_horton_trees_certified`, the `_tbb` versions of the last three, and the
 `_certified_mpi` versions, which output the cycles and the certificate on the process with rank 0. The algorithms
-which do not ask for a certificate are not changed, and they are as fast as before: the certificate is made only
+which do not ask for a certificate are not changed, the certificate is made only
 when its output iterator is not `parmcb::detail::NoCertificate`, which is decided at compile time.
 
 `check_minimum_cycle_basis` does not use any code of the algorithms. It checks that the cycles are a basis, that the
@@ -316,8 +308,7 @@ loops, as in the algorithms, and the weights must not be negative.
 
 The library can record how long the parts of an algorithm take, and how many operations they do. This is meant for
 experiments, so it is **off by default**: without it every measurement point expands to nothing, and the compiled
-code is the same as the one of a build which does not have them (we compared the generated assembly of the main
-algorithms for undirected and directed graphs, and it is identical). To enable it configure with
+code is the same as the one of a build which does not have them. To enable it configure with
 
 ```
 cmake -DCMAKE_BUILD_TYPE=Release -DPARMCB_PROFILING=ON ..
@@ -356,9 +347,7 @@ The file has the following parts.
   to use (an MPI launcher which binds the process to a core shows up here), the host and the time.
 * `info`: the command line, the graph, and whatever you set with `set_info`.
 
-The cost when it is enabled is small. On a graph with 600 vertices and 1800 edges we measured a difference of at most
-about 1% for the algorithms for undirected graphs, and 5% for the directed algorithm, which counts the changed support
-vectors inside its parallel loop. The measurement points are not inside the innermost loops: the searches add to local
+The measurement points are not inside the innermost loops: the searches add to local
 variables, which are added to the counters once when the search ends.
 
 ## Examples

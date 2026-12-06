@@ -84,7 +84,7 @@ A $(2k-1)$-approximate algorithm for any integer $k \ge 1$.
   * `approx_mcb_sva_iso_trees`
 
 The signed graph variation `approx_mcb_sva_signed`  has time complexity equal to
-$O\left(m n^{1+1/k} + \min\left(m^3 + m n^2 \log n,\, n^{3+3/k}\right)\right)$. The approximation algorithms support weighted 
+$O\left(m n^{1+1/k} + \min\left(m^3 + m n^2 \log n,\quad n^{3+3/k}\right)\right)$. The approximation algorithms support weighted 
 undirected graphs with positive edge weights. Multiple edges and self-loops are handled correctly by the 
 algorithm. If you have zero length edges you need to handle them in a preprocessing step.
 

@@ -16,6 +16,7 @@
 #include <parmcb/parmcb_sva_signed_unweighted.hpp>
 #include <parmcb/parmcb_approx_sva_signed_unweighted.hpp>
 #include <parmcb/wrappers.hpp>
+#include <parmcb/zero_weights.hpp>
 #include <parmcb/util.hpp>
 
 #ifdef PARMCB_HAVE_TBB

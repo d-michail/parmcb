@@ -175,6 +175,7 @@ set(
     "test_sptrees_lookup.cpp"
     "test_lex_dijkstra.cpp"
     "test_profile.cpp"
+    "test_zero_weights.cpp"
 )
 foreach(testsourcefile ${TEST_SOURCES})
     string(REPLACE ".cpp" "" testname ${testsourcefile})

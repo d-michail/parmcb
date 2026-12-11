@@ -69,8 +69,8 @@ compute the actual cycles.
    * `mcb_sva_horton_trees_tbb_mpi`
 
 All these different implementations support weighted undirected graphs which (a) do not contain self-loops, 
-(b) do not contain multiple edges, and (c) all edge weights are positive. If your graph has self-loops, 
-multiple edges or zero weight edges, you need to handle those in a preprocessing step.
+(b) do not contain multiple edges, and (c) all edge weights are positive. If your graph has self-loops or
+multiple edges, or zero weight edges, see [Zero weight edges](#zero-weight-edges) below.
 
 ### Undirected Graphs (approximation algorithms)
 
@@ -86,7 +86,7 @@ A $(2k-1)$-approximate algorithm for any integer $k \ge 1$.
 The signed graph variation `approx_mcb_sva_signed`  has time complexity equal to
 $O\left(m n^{1+1/k} + \min\left(m^3 + m n^2 \log n,\quad n^{3+3/k}\right)\right)$. The approximation algorithms support weighted 
 undirected graphs with positive edge weights. Multiple edges and self-loops are handled correctly by the 
-algorithm. If you have zero length edges you need to handle them in a preprocessing step.
+algorithm. If you have zero length edges see [Zero weight edges](#zero-weight-edges) below.
 
 
 
@@ -131,7 +131,8 @@ cycle basis. If the error is not given it defaults to $3/8$.
 
 The output is a sequence of cycles, each one a `std::list<std::pair<Edge, int>>` where the integer is the coefficient 
 of the edge, `+1` or `-1`. Both versions support multiple edges, anti-parallel edges and self-loops, and work on any
-Boost graph with a vertex index, for example `adjacency_list<vecS, vecS, directedS>`. All edge weights must be positive.
+Boost graph with a vertex index, for example `adjacency_list<vecS, vecS, directedS>`. All edge weights must be positive, for zero weights see
+[Zero weight edges](#zero-weight-edges).
 The arithmetic is modulo a prime $p$, which is chosen at random from a range of size about $128 d^2 \log d$, where $d$ is the
 dimension of the cycle space, and $p^2$ must fit in the integer
 type used. The default 64-bit type is enough for $d$ up to 2046. For larger cycle spaces the algorithms with a random
@@ -170,6 +171,35 @@ checks that a result is a cycle basis. It cannot check that it has minimum weigh
 Demo programs are included which read a graph in DIMACS format and compute a minimum cycle basis. The program
 `mcb-directed-dimacs` handles directed graphs, try `mcb-directed-dimacs --help`.
 
+
+### Zero weight edges
+
+The algorithms need positive weights. The functions `mcb_with_zero_weights` (undirected graphs) and
+`mcb_dir_with_zero_weights` (directed graphs) from `zero_weights.hpp` support zero weight edges (and also
+self-loops and multiple edges) for any of the algorithms above, exact or approximate. They contract a spanning forest of the zero weight edges and run
+the algorithm you give on the smaller graph, which has only positive weights. The cycles found are lifted back
+to the original graph by adding the paths of the forest. This is exact: the cycle spaces of the two graphs are
+isomorphic with the same weights, so a minimum cycle basis of the contracted graph gives one of the original
+graph of the same weight, and the guarantee of an approximation algorithm is also preserved.
+
+```cpp
+std::vector<std::list<Edge>> cycles;
+double w = parmcb::mcb_with_zero_weights(g, weight_map, std::back_inserter(cycles),
+    [](const auto &h, const auto &wh, auto out) { return parmcb::mcb_sva_signed(h, wh, out); },
+    parmcb::reduced_graph::simple);
+```
+
+The algorithm is any callable which takes the contracted graph, its weight map and an output iterator. Extra
+arguments such as `k`, the error or a seed are captured by the lambda. The cycles are given with the edges of the
+original graph, as `std::list<Edge>` (undirected) or `std::list<std::pair<Edge, int>>` with coefficients
+`+1` and `-1` (directed), and the returned weight is computed with the original weights.
+
+The last argument selects the graph given to the algorithm. With `reduced_graph::multigraph`, the default, self-loops
+and parallel edges of the contracted graph are kept, which the directed algorithms and the approximate ones support.
+The exact undirected weighted algorithms (`mcb_sva_signed`, the trees and the binary search variants) need
+`reduced_graph::simple`, where the self-loops are output directly as cycles and parallel edges are subdivided. In both
+modes the algorithm only sees positive weights. Negative, infinite and NaN weights throw `std::invalid_argument`.
+The cycles of weight zero are output first, the order of the others is the one of the algorithm.
 
 ### Running the MPI algorithms
 

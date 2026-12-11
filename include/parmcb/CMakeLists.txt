@@ -27,4 +27,5 @@ install(FILES
         spvecgf2.hpp 
         util.hpp 
         wrappers.hpp
+        zero_weights.hpp
         DESTINATION include/parmcb)
